@@ -11,35 +11,48 @@
  * inside a word, so `snake_case` and `@foo_bar_baz` are safe. An unclosed
  * marker renders as the text it is.
  *
- * A backslash escapes the next `*`, `_` or `\\`. The editor writes these for
- * markers the user typed as plain text, so they never turn into formatting when
- * the stored text is read back.
+ * A backslash escapes the next `*`, `_`, `\\`, `[` or `]`. The editor writes
+ * these for markers the user typed as plain text, so they never turn into
+ * formatting when the stored text is read back.
  *
- * Bare URLs (see `links.ts`) are links. A URL is opaque to formatting — a `*`
- * or `_` inside one is part of the URL — so it is stored unescaped.
+ * Links come in two forms (rules in `links.ts`):
+ * - `[label](target)` shows the label, which may itself be formatted, linking
+ *   to the target. A target that isn't a web address leaves the whole thing as
+ *   literal text. Emphasis never crosses a link's edge.
+ * - A bare URL is a link to itself. It is opaque to formatting — a `*` or `_`
+ *   inside one is part of the URL — so it is stored unescaped.
  */
 
-import { findLinks, linkHref } from './links'
+import { findLinks, linkHref, normalizeLinkTarget } from './links'
 
 export type RichNode =
   | { type: 'text'; text: string }
   | { type: 'bold'; children: RichNode[] }
   | { type: 'italic'; children: RichNode[] }
-  | { type: 'link'; text: string; href: string }
+  /** A bare URL, shown as written. */
+  | { type: 'url'; text: string; href: string }
+  /** A `[label](target)` link. */
+  | { type: 'link'; href: string; children: RichNode[] }
 
 // Escaped characters are swapped for private-use placeholders while parsing, so
 // the emphasis algorithm never sees them, then restored in the output text.
-const ESCAPES: Record<string, string> = { '*': '\uE000', '\\': '\uE001', _: '\uE002' }
+const ESCAPES: Record<string, string> = {
+  '*': '\uE000',
+  '\\': '\uE001',
+  _: '\uE002',
+  '[': '\uE003',
+  ']': '\uE004',
+}
 const UNESCAPES: Record<string, string> = Object.fromEntries(
   Object.entries(ESCAPES).map(([ch, placeholder]) => [placeholder, ch]),
 )
 
 function hideEscapes(text: string): string {
-  return text.replace(/\\([\\*_])/g, (_, ch: string) => ESCAPES[ch])
+  return text.replace(/\\([\\*_[\]])/g, (_, ch: string) => ESCAPES[ch])
 }
 
 function restoreEscapes(text: string): string {
-  return text.replace(/[\uE000-\uE002]/g, (ch) => UNESCAPES[ch])
+  return text.replace(/[\uE000-\uE004]/g, (ch) => UNESCAPES[ch])
 }
 
 const isWordChar = (ch: string | undefined) => !!ch && /[\p{L}\p{N}]/u.test(ch)
@@ -47,22 +60,28 @@ const isWordChar = (ch: string | undefined) => !!ch && /[\p{L}\p{N}]/u.test(ch)
 /**
  * Escape text so it reads back literally. `*` and `\\` always gain a
  * backslash; `_` only where it could act as a marker — inside a word, as in
- * `snake_case`, it never can, so it is left readable.
+ * `snake_case`, it never can, so it is left readable. In running text only a
+ * `]` directly before `(` is escaped, since that alone could start reading as
+ * a link; inside a link's label (`inLabel`) both brackets always are.
  */
-export function escapeFormatting(text: string): string {
+export function escapeFormatting(text: string, { inLabel = false } = {}): string {
+  // Labels aren't scanned for URLs, so there everything is escaped.
+  if (inLabel) return escapeRun(text, 0, text.length, true)
   let out = ''
   let last = 0
   // URLs are written as-is: the parser never reads formatting inside one.
   for (const link of findLinks(text)) {
-    out += escapeRun(text, last, link.start) + link.text
+    out += escapeRun(text, last, link.start, false) + link.text
     last = link.end
   }
-  return out + escapeRun(text, last, text.length)
+  return out + escapeRun(text, last, text.length, false)
 }
 
-function escapeRun(text: string, from: number, to: number): string {
-  return text.slice(from, to).replace(/[\\*_]/g, (ch, offset: number) => {
+function escapeRun(text: string, from: number, to: number, inLabel: boolean): string {
+  return text.slice(from, to).replace(/[\\*_[\]]/g, (ch, offset: number) => {
     const i = from + offset
+    if (ch === '[') return inLabel ? '\\[' : ch
+    if (ch === ']') return inLabel || text[i + 1] === '(' ? '\\]' : ch
     return ch === '_' && isWordChar(text[i - 1]) && isWordChar(text[i + 1]) ? ch : `\\${ch}`
   })
 }
@@ -142,29 +161,46 @@ function violatesRuleOfThree(opener: Delim, closer: Delim): boolean {
   )
 }
 
-// While a line is parsed, each URL in it is swapped for one private-use
-// character standing for its index. To the emphasis algorithm that is a single
-// non-punctuation character — like a letter — so markers inside a URL are never
-// seen, while `*https://x.com*` around one still pairs up.
+// While a line is parsed, each link in it is parsed on its own and swapped for
+// one private-use character standing for its index. To the emphasis algorithm
+// that is a single non-punctuation character — like a letter — so markers
+// inside a link are never seen, while `*https://x.com*` or `**[a](b.com)**`
+// around one still pairs up.
 const LINK_BASE = 0xe100
 const LINK_LIMIT = 0xf8ff - LINK_BASE
 const LINK_PLACEHOLDER = /([\ue100-\uf8ff])/
+const placeholder = (index: number) => String.fromCharCode(LINK_BASE + index)
 
-function maskLinks(line: string, urls: string[]): string {
+// `[label](target)` in hidden-escape form, so escaped brackets never match. The
+// target can't hold parentheses; the editor percent-encodes them.
+const LABELLED_LINK = /\[([^[\]]+)\]\(([^\s()<>"\\]+)\)/g
+
+function maskLinks(line: string, links: RichNode[]): string {
+  // Labelled links first, so a URL target is never also read as a bare URL.
+  const masked = line.replace(LABELLED_LINK, (whole, label: string, target: string) => {
+    const href = normalizeLinkTarget(restoreEscapes(target))
+    if (!href || links.length >= LINK_LIMIT) return whole
+    // A label holds formatting but never another link.
+    links.push({ type: 'link', href, children: parseLine(label, false) })
+    return placeholder(links.length - 1)
+  })
+
   let out = ''
   let last = 0
-  for (const link of findLinks(line).slice(0, LINK_LIMIT)) {
-    out += line.slice(last, link.start) + String.fromCharCode(LINK_BASE + urls.length)
-    urls.push(restoreEscapes(link.text))
+  for (const link of findLinks(masked)) {
+    if (links.length >= LINK_LIMIT) break
+    const url = restoreEscapes(link.text)
+    out += masked.slice(last, link.start) + placeholder(links.length)
+    links.push({ type: 'url', text: url, href: linkHref(url) })
     last = link.end
   }
-  return out + line.slice(last)
+  return out + masked.slice(last)
 }
 
-function parseLine(hidden: string): RichNode[] {
-  const urls: string[] = []
-  const items = tokenize(maskLinks(hidden, urls))
-  const toNodes = (slice: Item[]) => itemsToNodes(slice, urls)
+function parseLine(hidden: string, withLinks = true): RichNode[] {
+  const links: RichNode[] = []
+  const items = tokenize(withLinks ? maskLinks(hidden, links) : hidden)
+  const toNodes = (slice: Item[]) => itemsToNodes(slice, links)
 
   let i = 0
   while (i < items.length) {
@@ -216,7 +252,7 @@ function parseLine(hidden: string): RichNode[] {
 }
 
 /** Unused delimiter stars become literal text; link placeholders become links. */
-function itemsToNodes(items: Item[], urls: string[]): RichNode[] {
+function itemsToNodes(items: Item[], links: RichNode[]): RichNode[] {
   return mergeText(
     items.flatMap((item): RichNode[] => {
       if (item.kind === 'node') return [item.node]
@@ -226,10 +262,8 @@ function itemsToNodes(items: Item[], urls: string[]): RichNode[] {
         .flatMap((part, k): RichNode[] => {
           // split() with a capture group puts the placeholders at odd indexes.
           if (k % 2 === 0) return part ? [{ type: 'text', text: part }] : []
-          const url = urls[part.charCodeAt(0) - LINK_BASE]
           // A private-use character the author typed themselves is just text.
-          if (url === undefined) return [{ type: 'text', text: part }]
-          return [{ type: 'link', text: url, href: linkHref(url) }]
+          return [links[part.charCodeAt(0) - LINK_BASE] ?? { type: 'text', text: part }]
         })
     }),
   )
@@ -254,6 +288,6 @@ export function stripFormatting(text: string): string {
 }
 
 function nodeText(node: RichNode): string {
-  if (node.type === 'text' || node.type === 'link') return node.text
+  if (node.type === 'text' || node.type === 'url') return node.text
   return node.children.map(nodeText).join('')
 }

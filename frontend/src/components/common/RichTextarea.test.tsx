@@ -166,6 +166,94 @@ describe('RichTextarea', () => {
     })
   })
 
+  describe('links', () => {
+    const paste = (editor: ReturnType<typeof getEditor>, text: string) =>
+      act(() => {
+        const event = { clipboardData: { getData: () => text } } as unknown as ClipboardEvent
+        editor.view.someProp('handlePaste', (f) => f(editor.view, event, editor.state.selection.content()))
+      })
+
+    const field = (name: string) => screen.findByRole('textbox', { name })
+
+    it('shows stored links as links', () => {
+      const editor = setup({ initial: 'see [this](https://x.com)' })
+      const anchor = editor.view.dom.querySelector('a')
+      expect(anchor?.textContent).toBe('this')
+      expect(anchor?.getAttribute('href')).toBe('https://x.com')
+    })
+
+    it('links the selection when a web address is pasted over it', () => {
+      const editor = setup({ initial: 'see this' })
+      selectText(editor, 'this')
+      paste(editor, 'test.com')
+
+      expect(latestValue).toBe('see [this](https://test.com)')
+    })
+
+    it('pastes ordinary text over a selection as usual', () => {
+      const editor = setup({ initial: 'see this' })
+      selectText(editor, 'this')
+      paste(editor, 'not a link')
+
+      expect(latestValue).toBe('see this')
+    })
+
+    it('turns typed [text](address) into a link', () => {
+      const editor = setup()
+      typeText(editor, 'see [this](test.com) ok')
+
+      expect(editor.view.dom.querySelector('a')?.textContent).toBe('this')
+      expect(latestValue).toBe('see [this](https://test.com) ok')
+    })
+
+    it('links the selection from the toolbar', async () => {
+      const editor = setup({ initial: 'see this' })
+      selectText(editor, 'this')
+      await userEvent.click(screen.getByRole('button', { name: 'Link' }))
+      expect(await field('Text')).toHaveValue('this')
+      await userEvent.type(await field('Link'), 'test.com{Enter}')
+
+      expect(latestValue).toBe('see [this](https://test.com)')
+    })
+
+    it('edits a link in place, text and address, with Ctrl+K', async () => {
+      const editor = setup({ initial: 'see [this](https://x.com) ok' })
+      // Just a caret inside the link, nothing selected: the whole link is edited.
+      selectText(editor, 'his')
+      act(() => {
+        editor.commands.setTextSelection(editor.state.selection.from)
+      })
+      pressKey(editor, 'k', { ctrlKey: true })
+      expect(await field('Link')).toHaveValue('https://x.com')
+
+      await userEvent.clear(await field('Text'))
+      await userEvent.type(await field('Text'), 'that')
+      await userEvent.clear(await field('Link'))
+      await userEvent.type(await field('Link'), 'y.org{Enter}')
+
+      expect(latestValue).toBe('see [that](https://y.org) ok')
+    })
+
+    it('removes a link, keeping its text', async () => {
+      const editor = setup({ initial: 'see [this](https://x.com)' })
+      selectText(editor, 'this')
+      await userEvent.click(screen.getByRole('button', { name: 'Link' }))
+      await userEvent.click(await screen.findByRole('button', { name: 'Remove' }))
+
+      expect(latestValue).toBe('see this')
+    })
+
+    it('refuses an address that is not a web address', async () => {
+      const editor = setup({ initial: 'see this' })
+      selectText(editor, 'this')
+      await userEvent.click(screen.getByRole('button', { name: 'Link' }))
+      await userEvent.type(await field('Link'), 'javascript:alert(1){Enter}')
+
+      expect(await screen.findByText('Enter a web address, like example.com')).toBeInTheDocument()
+      expect(storedText(editor)).toBe('see this')
+    })
+  })
+
   it('takes outside changes to the value', () => {
     const editor = setup({ initial: 'draft' })
     act(() => setOutside('**restored**'))

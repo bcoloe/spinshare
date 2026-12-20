@@ -1,5 +1,6 @@
 import type { JSONContent } from '@tiptap/core'
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
+import { normalizeLinkTarget } from './links'
 import { escapeFormatting, parseRichText } from './richText'
 import type { RichNode } from './richText'
 
@@ -9,25 +10,29 @@ import type { RichNode } from './richText'
  *
  * The editor shows formatting rather than markers, but what is stored never
  * changes: one line of text per paragraph (or hard break), `**bold**` and
- * `*italic*` around formatted runs, and literal asterisks escaped. Everything
- * that renders stored text therefore keeps working unchanged.
+ * `*italic*` around formatted runs, `[label](href)` around linked runs, and
+ * literal markers escaped. Everything that renders stored text therefore keeps
+ * working unchanged.
+ *
+ * A labelled link is a `link` mark in the editor. A bare URL is plain text
+ * there — the editor highlights it — exactly as it is in storage.
  */
 
 type Mark = 'bold' | 'italic'
 
-function nodesToContent(nodes: RichNode[], marks: Mark[] = []): JSONContent[] {
+function nodesToContent(nodes: RichNode[], marks: Mark[] = [], href?: string): JSONContent[] {
   return nodes.flatMap((node) => {
-    // A link is just its URL in the editor, which highlights it by itself.
-    if (node.type === 'text' || node.type === 'link') {
+    if (node.type === 'text' || node.type === 'url') {
       if (!node.text) return []
-      return [{
-        type: 'text',
-        text: node.text,
-        ...(marks.length ? { marks: marks.map((type) => ({ type })) } : {}),
-      }]
+      const all = [
+        ...marks.map((type) => ({ type })),
+        ...(href ? [{ type: 'link', attrs: { href } }] : []),
+      ]
+      return [{ type: 'text', text: node.text, ...(all.length ? { marks: all } : {}) }]
     }
+    if (node.type === 'link') return nodesToContent(node.children, marks, node.href)
     const next = marks.includes(node.type) ? marks : [...marks, node.type]
-    return nodesToContent(node.children, next)
+    return nodesToContent(node.children, next, href)
   })
 }
 
@@ -46,6 +51,10 @@ interface Piece {
   text: string
   bold: boolean
   italic: boolean
+  /** The link this text is part of, if any. */
+  href?: string
+  /** Already-written stored text (a whole link), copied out as is. */
+  raw?: boolean
 }
 
 const MARKER: Record<Mark, string> = { bold: '**', italic: '*' }
@@ -53,7 +62,38 @@ const MARKER: Record<Mark, string> = { bold: '**', italic: '*' }
 const has = (piece: Piece, mark: Mark) => piece[mark]
 
 /**
- * Write one line's formatted pieces as text.
+ * Write one line's formatted pieces as text, each run of pieces sharing a link
+ * as one `[label](href)`.
+ *
+ * Emphasis can't cross a link's edge, so formatting that covers the whole link
+ * is written around it and the rest inside its label: a bold link is
+ * `**[a](x)**`, a link with one bold word `[a **b**](x)`.
+ */
+function writeLine(pieces: Piece[]): string {
+  const runs: Piece[] = []
+  for (let k = 0; k < pieces.length; ) {
+    const href = pieces[k].href
+    let n = k + 1
+    while (href && n < pieces.length && pieces[n].href === href) n++
+    if (!href) {
+      runs.push(pieces[k])
+    } else {
+      const group = pieces.slice(k, n)
+      const bold = group.every((p) => p.bold)
+      const italic = group.every((p) => p.italic)
+      const label = writeRuns(
+        group.map((p) => ({ text: p.text, bold: p.bold && !bold, italic: p.italic && !italic })),
+        true,
+      )
+      runs.push({ text: `[${label}](${href})`, bold, italic, raw: true })
+    }
+    k = n
+  }
+  return writeRuns(runs, false)
+}
+
+/**
+ * Write formatted pieces (no links left among them) as text.
  *
  * Emphasis must hug its content to parse, so whitespace at the edge of a
  * formatted run is moved outside its markers. Markers nest like tags: when two
@@ -61,11 +101,12 @@ const has = (piece: Piece, mark: Mark) => piece[mark]
  * closes (then reopens) anything opened inside it. What comes out reads back
  * through `parseRichText` to the same pieces, adjacent runs included.
  */
-function writeLine(pieces: Piece[]): string {
+function writeRuns(pieces: Piece[], inLabel: boolean): string {
   // Split off edge whitespace, then give each whitespace segment only the marks
   // the text on *both* sides of it shares: inside a bold run a space stays
   // bold, but at the run's edge it falls outside the markers.
   const segments = pieces.flatMap((p) => {
+    if (p.raw) return [{ ...p, space: false }]
     const [, lead, core, trail] = /^(\s*)([\s\S]*?)(\s*)$/.exec(p.text)!
     return [
       { ...p, text: lead, space: true },
@@ -108,7 +149,7 @@ function writeLine(pieces: Piece[]): string {
       out += MARKER[mark]
       open.push(mark)
     }
-    out += escapeFormatting(piece.text)
+    out += piece.raw ? piece.text : escapeFormatting(piece.text, { inLabel })
   })
   for (const mark of [...open].reverse()) out += MARKER[mark]
   return out
@@ -127,10 +168,14 @@ export function docToMarkdown(doc: ProseMirrorNode): string {
         return
       }
       if (!inline.isText) return
+      const link = inline.marks.find((m) => m.type.name === 'link')
       pieces.push({
         text: inline.text ?? '',
         bold: inline.marks.some((m) => m.type.name === 'bold'),
         italic: inline.marks.some((m) => m.type.name === 'italic'),
+        // A link to anything but a web address (pasted HTML can carry one) is
+        // dropped, leaving its text.
+        href: link ? normalizeLinkTarget(String(link.attrs.href ?? '')) ?? undefined : undefined,
       })
     })
     lines.push(writeLine(pieces))

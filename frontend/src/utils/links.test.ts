@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { findLinks, linkHref } from './links'
+import { findLinks, linkHref, normalizeLinkTarget } from './links'
 
 const urls = (text: string) => findLinks(text).map((l) => l.text)
 
@@ -51,5 +51,35 @@ describe('linkHref', () => {
     expect(linkHref('www.x.com')).toBe('https://www.x.com')
     expect(linkHref('http://x.com')).toBe('http://x.com')
     expect(linkHref('HTTPS://x.com')).toBe('HTTPS://x.com')
+  })
+})
+
+describe('normalizeLinkTarget', () => {
+  it.each([
+    ['test.com', 'https://test.com'],
+    ['  www.test.com/a?b=1#c ', 'https://www.test.com/a?b=1#c'],
+    ['https://test.com', 'https://test.com'],
+    ['http://sub.test.co.uk:8080/x', 'http://sub.test.co.uk:8080/x'],
+    ['https://en.wikipedia.org/wiki/A_(b)', 'https://en.wikipedia.org/wiki/A_%28b%29'],
+  ])('accepts %j', (input, href) => {
+    expect(normalizeLinkTarget(input)).toBe(href)
+    // A fixed point, so the writer and parser agree on it.
+    expect(normalizeLinkTarget(href)).toBe(href)
+  })
+
+  it.each([
+    '',
+    'javascript:alert(1)',
+    'mailto:a@b.com',
+    'a@b.com',
+    'ftp://test.com',
+    'https://',
+    'not a url',
+    'localhost',
+    '/relative/path',
+    'test.com/a b',
+    'test.c',
+  ])('rejects %j', (input) => {
+    expect(normalizeLinkTarget(input)).toBeNull()
   })
 })

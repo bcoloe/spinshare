@@ -59,8 +59,10 @@
   margin: 0;
 }
 
-/* URLs in the editor, styled like the links they render as. */
+/* Links and URLs in the editor, styled like the links they render as. Clicking
+   one edits it, so it keeps the text cursor. */
 .rich-textarea .ProseMirror .rich-link {
   color: var(--mantine-color-anchor);
   text-decoration: underline;
+  cursor: text;
 }

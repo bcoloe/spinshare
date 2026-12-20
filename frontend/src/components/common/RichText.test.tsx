@@ -45,4 +45,13 @@ describe('RichText', () => {
     renderText({ text: 'javascript:alert(1)' })
     expect(screen.queryByRole('link')).toBeNull()
   })
+
+  it('renders a labelled link showing its label, with the destination on hover', () => {
+    renderText({ text: 'see [*this*](test.com)' })
+    const anchor = screen.getByRole('link', { name: 'this' })
+    expect(anchor).toHaveAttribute('href', 'https://test.com')
+    expect(anchor).toHaveAttribute('title', 'https://test.com')
+    expect(anchor).toHaveAttribute('target', '_blank')
+    expect(anchor.querySelector('em')).not.toBeNull()
+  })
 })

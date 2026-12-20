@@ -22,8 +22,8 @@ interface Props {
 }
 
 /**
- * Render user-authored text with its `**bold**` / `*italic*` formatting,
- * bare URLs as links (opening in a new tab), and resolved mentions.
+ * Render user-authored text with its `**bold**` / `*italic*` formatting, links
+ * (`[label](target)` and bare URLs, opening in a new tab), and resolved mentions.
  *
  * Output is built from React elements only — never HTML — so there is nothing
  * to sanitize: any markup in the text renders as literal characters.
@@ -66,11 +66,13 @@ export default function RichText({ text, mentions = [], currentUsername }: Props
     nodes.map((node, i) => {
       const key = `${prefix}${i}`
       if (node.type === 'text') return renderPlain(node.text, key)
-      if (node.type === 'link') {
+      if (node.type === 'url' || node.type === 'link') {
         return (
           <Anchor
             key={key}
             href={node.href}
+            // A label hides where it goes; hovering shows the destination.
+            title={node.type === 'link' ? node.href : undefined}
             target="_blank"
             // ugc + nofollow: user-posted links shouldn't borrow our standing.
             rel="noopener noreferrer nofollow ugc"
@@ -78,7 +80,7 @@ export default function RichText({ text, mentions = [], currentUsername }: Props
             underline="always"
             style={{ overflowWrap: 'anywhere' }}
           >
-            {node.text}
+            {node.type === 'url' ? node.text : renderNodes(node.children, `${key}.`)}
           </Anchor>
         )
       }

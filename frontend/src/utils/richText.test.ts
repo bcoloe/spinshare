@@ -107,7 +107,7 @@ describe('stripFormatting', () => {
 })
 
 describe('links', () => {
-  const link = (text: string, href = text): RichNode => ({ type: 'link', text, href })
+  const link = (text: string, href = text): RichNode => ({ type: 'url', text, href })
 
   it('parses bare URLs as links', () => {
     expect(parseRichText('listen: https://x.com/a now')).toEqual([
@@ -155,5 +155,66 @@ describe('links', () => {
 
   it('strips to the URL text', () => {
     expect(stripFormatting('**see** https://x.com/*a*')).toBe('see https://x.com/*a*')
+  })
+})
+
+describe('labelled links', () => {
+  const link = (href: string, ...children: RichNode[]): RichNode => ({ type: 'link', href, children })
+
+  it('parses [label](target), giving bare domains https', () => {
+    expect(parseRichText('see [this](test.com) now')).toEqual([
+      t('see '),
+      link('https://test.com', t('this')),
+      t(' now'),
+    ])
+  })
+
+  it('parses formatting inside the label', () => {
+    expect(parseRichText('[a **b**](https://x.com)')).toEqual([link('https://x.com', t('a '), b(t('b')))])
+  })
+
+  it('lets formatting wrap the link', () => {
+    expect(parseRichText('**[a](x.com)** and *see [b](y.com)*')).toEqual([
+      b(link('https://x.com', t('a'))),
+      t(' and '),
+      i(t('see '), link('https://y.com', t('b'))),
+    ])
+  })
+
+  it('never pairs markers across a link edge', () => {
+    expect(parseRichText('*a [b*](x.com)')).toEqual([t('*a '), link('https://x.com', t('b*'))])
+  })
+
+  it('does not read a URL label or target as a bare URL', () => {
+    expect(parseRichText('[https://x.com](https://y.com)')).toEqual([
+      link('https://y.com', t('https://x.com')),
+    ])
+  })
+
+  it('leaves links to non-web targets as text', () => {
+    expect(parseRichText('[x](javascript:alert)')).toEqual([t('[x](javascript:alert)')])
+    expect(parseRichText('[x](not a url)')).toEqual([t('[x](not a url)')])
+  })
+
+  it('reads escaped brackets as literal', () => {
+    expect(parseRichText('[a\\](x.com)')).toEqual([t('[a](x.com)')])
+    expect(parseRichText('[a \\[1\\]](x.com)')).toEqual([link('https://x.com', t('a [1]'))])
+  })
+
+  it('mixes with bare URLs on one line', () => {
+    expect(parseRichText('[a](x.com) https://y.com')).toEqual([
+      link('https://x.com', t('a')),
+      t(' '),
+      { type: 'url', text: 'https://y.com', href: 'https://y.com' },
+    ])
+  })
+
+  it('escapes only a ] before ( in running text, and all brackets in labels', () => {
+    expect(escapeFormatting('[sic] [a](b)')).toBe('[sic] [a\\](b)')
+    expect(escapeFormatting('a [1]', { inLabel: true })).toBe('a \\[1\\]')
+  })
+
+  it('strips to the label', () => {
+    expect(stripFormatting('see [**this**](x.com)')).toBe('see this')
   })
 })
