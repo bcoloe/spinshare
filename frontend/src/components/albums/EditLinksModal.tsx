@@ -19,6 +19,7 @@ import { ApiError } from '../../services/apiClient'
 import type { AlbumResponse } from '../../types/album'
 import type { ReportableLink } from '../../types/linkReport'
 import { albumLinkUrl } from '../../utils/albumLinkUrl'
+import { invalidateAlbumEverywhere } from '../../utils/albumCache'
 
 /** The five editable link columns, in the order they appear in the form. */
 export type LinkColumn =
@@ -142,7 +143,7 @@ export default function EditLinksModal({
         artist_url: values.artist_url || null,
         wikipedia_url: values.wikipedia_url || null,
       })
-      await qc.invalidateQueries({ queryKey: ['albums', album.id] })
+      await invalidateAlbumEverywhere(qc, album.id)
       await onSaved?.()
       onClose()
       notifications.show({ color: 'green', message: 'Album links updated' })

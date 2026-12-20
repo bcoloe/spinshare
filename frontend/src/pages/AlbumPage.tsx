@@ -5,7 +5,6 @@ import {
   Anchor,
   Badge,
   Box,
-  Button,
   Group,
   Paper,
   ScrollArea,
@@ -20,9 +19,6 @@ import { notifications } from '@mantine/notifications'
 import {
   IconBrandApple,
   IconBrandSpotify,
-  IconBrandWikipedia,
-  IconBrandYoutube,
-  IconExternalLink,
   IconHeart,
   IconHeartFilled,
   IconMusic,
@@ -32,6 +28,7 @@ import AppShell from '../components/layout/AppShell'
 import ArtistLink from '../components/albums/ArtistLink'
 import AlbumRatingSummary from '../components/albums/AlbumRatingSummary'
 import AlbumReviewsTable from '../components/albums/AlbumReviewsTable'
+import AlbumServiceLinks from '../components/albums/AlbumServiceLinks'
 import LinkRepairControl from '../components/albums/LinkRepairControl'
 import NominationBadge from '../components/albums/NominationBadge'
 import PlaylistPickerModal, { type PickablePlaylist } from '../components/spin/PlaylistPickerModal'
@@ -357,8 +354,6 @@ export default function AlbumPage() {
     preferredService,
     playingSpotifyAlbumId,
     playingAppleMusicAlbumId,
-    startAlbum,
-    playInAppleMusic,
   } = usePlayer()
 
   /**
@@ -474,7 +469,7 @@ export default function AlbumPage() {
           const appleMusicId = album.apple_music_album_id
           const canPlaySpotify = hasSpotify && !!spotifyId
           const canPlayAppleMusic = hasAppleMusic && !!appleMusicId
-          // Determine which service will handle the embedded play button
+          // Determine which service the embedded tracklist plays through
           const effectivePlayService: 'spotify' | 'apple_music' = (() => {
             if (preferredService === 'apple_music' && canPlayAppleMusic) return 'apple_music'
             if (preferredService === 'spotify' && canPlaySpotify) return 'spotify'
@@ -483,120 +478,10 @@ export default function AlbumPage() {
             return preferredService
           })()
           const canPlay = effectivePlayService === 'apple_music' ? canPlayAppleMusic : canPlaySpotify
-          const playMeta = {
-            spotifyAlbumId: spotifyId ?? '',
-            appleMusicAlbumId: appleMusicId,
-            title: album.title,
-            artist: album.artist,
-            coverUrl: album.cover_url ?? null,
-            appAlbumId: album.id,
-          }
-          const handlePlay = () => {
-            if (effectivePlayService === 'apple_music') return playInAppleMusic(playMeta)
-            if (spotifyId) startAlbum(spotifyId, playMeta)
-          }
           return (
             <Stack gap="sm">
-              {/* Rendered for every album, not just Spotify-linked ones: a
-                  service with no link keeps its slot as a disabled button, which
-                  is what makes a missing link visible and reportable. Same
-                  presentation as Today's Spin. */}
-              <Group gap="sm" wrap="wrap">
-                <Button
-                  variant="filled"
-                  color={effectivePlayService === 'apple_music' ? 'red' : 'green'}
-                  size="sm"
-                  leftSection={effectivePlayService === 'apple_music'
-                    ? <IconBrandApple size={16} />
-                    : <IconBrandSpotify size={16} />}
-                  loading={playerStatus === 'loading'}
-                  disabled={!canPlay}
-                  onClick={handlePlay}
-                >
-                  Play
-                </Button>
-                <Tooltip label="Not found on Spotify" disabled={!!spotifyId}>
-                  <Button
-                    component="a"
-                    href={spotifyId ? `spotify:album:${spotifyId}` : undefined}
-                    variant="light"
-                    color="green"
-                    size="sm"
-                    leftSection={<IconBrandSpotify size={16} />}
-                    disabled={!spotifyId}
-                  >
-                    Open in Spotify
-                  </Button>
-                </Tooltip>
-                <Tooltip label="Not found on Spotify" disabled={!!spotifyId}>
-                  <Button
-                    component="a"
-                    href={spotifyId ? `https://open.spotify.com/album/${spotifyId}` : undefined}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    variant="subtle"
-                    size="sm"
-                    leftSection={<IconExternalLink size={16} />}
-                    disabled={!spotifyId}
-                  >
-                    Web Player
-                  </Button>
-                </Tooltip>
-                {album.youtube_music_id && (
-                  <Button
-                    component="a"
-                    href={`https://music.youtube.com/browse/${album.youtube_music_id}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    variant="subtle"
-                    size="sm"
-                    leftSection={<IconBrandYoutube size={16} />}
-                  >
-                    YouTube Music
-                  </Button>
-                )}
-                {album.artist_url && (
-                  <Button
-                    component="a"
-                    href={album.artist_url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    variant="subtle"
-                    size="sm"
-                    leftSection={<IconExternalLink size={16} />}
-                  >
-                    Open URL
-                  </Button>
-                )}
-                <Tooltip label="Not found on Apple Music" disabled={!!appleMusicId}>
-                  <Button
-                    component="a"
-                    href={appleMusicId ? `https://music.apple.com/album/${appleMusicId}` : undefined}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    variant="light"
-                    color="red"
-                    size="sm"
-                    leftSection={<IconBrandApple size={16} />}
-                    disabled={!appleMusicId}
-                  >
-                    Open in Apple Music
-                  </Button>
-                </Tooltip>
-                <Tooltip label="No Wikipedia page found" disabled={!!album.wikipedia_url}>
-                  <Button
-                    component="a"
-                    href={album.wikipedia_url ?? undefined}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    variant="subtle"
-                    size="sm"
-                    leftSection={<IconBrandWikipedia size={16} />}
-                    disabled={!album.wikipedia_url}
-                  >
-                    Wikipedia
-                  </Button>
-                </Tooltip>
+              {/* Same presentation as Today's Spin. */}
+              <AlbumServiceLinks album={album}>
                 {/* Guarded on the id existing — two nulls would compare equal and
                     light this up on an album with no links at all. */}
                 {((!!spotifyId && playingSpotifyAlbumId === spotifyId)
@@ -606,7 +491,7 @@ export default function AlbumPage() {
                     {playerStatus === 'playing' ? 'Now Playing' : 'Paused'}
                   </Badge>
                 )}
-              </Group>
+              </AlbumServiceLinks>
               <LinkRepairControl album={album} />
               {!hasSpotify && !hasAppleMusic && (
                 <Text size="xs" c="dimmed">
