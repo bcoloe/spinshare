@@ -105,3 +105,55 @@ describe('stripFormatting', () => {
     expect(stripFormatting('5\\*3')).toBe('5*3')
   })
 })
+
+describe('links', () => {
+  const link = (text: string, href = text): RichNode => ({ type: 'link', text, href })
+
+  it('parses bare URLs as links', () => {
+    expect(parseRichText('listen: https://x.com/a now')).toEqual([
+      t('listen: '),
+      link('https://x.com/a'),
+      t(' now'),
+    ])
+  })
+
+  it('gives www links an https href', () => {
+    expect(parseRichText('www.x.com')).toEqual([link('www.x.com', 'https://www.x.com')])
+  })
+
+  it('never reads formatting inside a URL', () => {
+    expect(parseRichText('https://x.com/*a*/_b_ ok')).toEqual([link('https://x.com/*a*/_b'), t('_ ok')])
+    expect(parseRichText('*a https://x.com/b*c d*')).toEqual([i(t('a '), link('https://x.com/b*c'), t(' d'))])
+  })
+
+  it('lets formatting wrap a URL', () => {
+    expect(parseRichText('**https://x.com**')).toEqual([b(link('https://x.com'))])
+    expect(parseRichText('_https://x.com_')).toEqual([i(link('https://x.com'))])
+  })
+
+  it('reads escaped markers inside older stored URLs back as the URL', () => {
+    expect(parseRichText('https://x.com/\\_next/\\*')).toEqual([link('https://x.com/_next/'), t('*')])
+  })
+
+  it('keeps several links on a line in order', () => {
+    expect(parseRichText('https://a.com *and* https://b.com')).toEqual([
+      link('https://a.com'),
+      t(' '),
+      i(t('and')),
+      t(' '),
+      link('https://b.com'),
+    ])
+  })
+
+  it('leaves stray private-use characters as text', () => {
+    expect(parseRichText(' hi')).toEqual([t(' hi')])
+  })
+
+  it('does not escape markers inside URLs', () => {
+    expect(escapeFormatting('*x* https://x.com/_a*b')).toBe('\\*x\\* https://x.com/_a*b')
+  })
+
+  it('strips to the URL text', () => {
+    expect(stripFormatting('**see** https://x.com/*a*')).toBe('see https://x.com/*a*')
+  })
+})

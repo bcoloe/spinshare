@@ -82,4 +82,11 @@ describe('markdownToDoc / docToMarkdown', () => {
       })
     }
   }
+
+  it('stores URLs unescaped and reads them back as typed', () => {
+    const doc = docOf(['see '], ['https://x.com/_next/*a*/b', 'bold'])
+    const text = docToMarkdown(doc)
+    expect(text).toBe('see **https://x.com/_next/*a*/b**')
+    expect(toDoc(text).toJSON()).toEqual(doc.toJSON())
+  })
 })

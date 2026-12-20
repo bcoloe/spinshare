@@ -17,7 +17,8 @@ type Mark = 'bold' | 'italic'
 
 function nodesToContent(nodes: RichNode[], marks: Mark[] = []): JSONContent[] {
   return nodes.flatMap((node) => {
-    if (node.type === 'text') {
+    // A link is just its URL in the editor, which highlights it by itself.
+    if (node.type === 'text' || node.type === 'link') {
       if (!node.text) return []
       return [{
         type: 'text',

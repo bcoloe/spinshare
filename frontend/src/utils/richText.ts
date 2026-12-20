@@ -14,12 +14,18 @@
  * A backslash escapes the next `*`, `_` or `\\`. The editor writes these for
  * markers the user typed as plain text, so they never turn into formatting when
  * the stored text is read back.
+ *
+ * Bare URLs (see `links.ts`) are links. A URL is opaque to formatting — a `*`
+ * or `_` inside one is part of the URL — so it is stored unescaped.
  */
+
+import { findLinks, linkHref } from './links'
 
 export type RichNode =
   | { type: 'text'; text: string }
   | { type: 'bold'; children: RichNode[] }
   | { type: 'italic'; children: RichNode[] }
+  | { type: 'link'; text: string; href: string }
 
 // Escaped characters are swapped for private-use placeholders while parsing, so
 // the emphasis algorithm never sees them, then restored in the output text.
@@ -44,9 +50,21 @@ const isWordChar = (ch: string | undefined) => !!ch && /[\p{L}\p{N}]/u.test(ch)
  * `snake_case`, it never can, so it is left readable.
  */
 export function escapeFormatting(text: string): string {
-  return text.replace(/[\\*_]/g, (ch, i: number) =>
-    ch === '_' && isWordChar(text[i - 1]) && isWordChar(text[i + 1]) ? ch : `\\${ch}`,
-  )
+  let out = ''
+  let last = 0
+  // URLs are written as-is: the parser never reads formatting inside one.
+  for (const link of findLinks(text)) {
+    out += escapeRun(text, last, link.start) + link.text
+    last = link.end
+  }
+  return out + escapeRun(text, last, text.length)
+}
+
+function escapeRun(text: string, from: number, to: number): string {
+  return text.slice(from, to).replace(/[\\*_]/g, (ch, offset: number) => {
+    const i = from + offset
+    return ch === '_' && isWordChar(text[i - 1]) && isWordChar(text[i + 1]) ? ch : `\\${ch}`
+  })
 }
 
 /** Split text into plain runs and (possibly nested) emphasis spans. */
@@ -124,8 +142,29 @@ function violatesRuleOfThree(opener: Delim, closer: Delim): boolean {
   )
 }
 
-function parseLine(line: string): RichNode[] {
-  const items = tokenize(line)
+// While a line is parsed, each URL in it is swapped for one private-use
+// character standing for its index. To the emphasis algorithm that is a single
+// non-punctuation character — like a letter — so markers inside a URL are never
+// seen, while `*https://x.com*` around one still pairs up.
+const LINK_BASE = 0xe100
+const LINK_LIMIT = 0xf8ff - LINK_BASE
+const LINK_PLACEHOLDER = /([\ue100-\uf8ff])/
+
+function maskLinks(line: string, urls: string[]): string {
+  let out = ''
+  let last = 0
+  for (const link of findLinks(line).slice(0, LINK_LIMIT)) {
+    out += line.slice(last, link.start) + String.fromCharCode(LINK_BASE + urls.length)
+    urls.push(restoreEscapes(link.text))
+    last = link.end
+  }
+  return out + line.slice(last)
+}
+
+function parseLine(hidden: string): RichNode[] {
+  const urls: string[] = []
+  const items = tokenize(maskLinks(hidden, urls))
+  const toNodes = (slice: Item[]) => itemsToNodes(slice, urls)
 
   let i = 0
   while (i < items.length) {
@@ -176,13 +215,22 @@ function parseLine(line: string): RichNode[] {
   return toNodes(items)
 }
 
-/** Unused delimiter stars become literal text. */
-function toNodes(items: Item[]): RichNode[] {
+/** Unused delimiter stars become literal text; link placeholders become links. */
+function itemsToNodes(items: Item[], urls: string[]): RichNode[] {
   return mergeText(
     items.flatMap((item): RichNode[] => {
       if (item.kind === 'node') return [item.node]
       const text = item.kind === 'text' ? item.text : item.char.repeat(item.count)
-      return text ? [{ type: 'text', text: restoreEscapes(text) }] : []
+      return restoreEscapes(text)
+        .split(LINK_PLACEHOLDER)
+        .flatMap((part, k): RichNode[] => {
+          // split() with a capture group puts the placeholders at odd indexes.
+          if (k % 2 === 0) return part ? [{ type: 'text', text: part }] : []
+          const url = urls[part.charCodeAt(0) - LINK_BASE]
+          // A private-use character the author typed themselves is just text.
+          if (url === undefined) return [{ type: 'text', text: part }]
+          return [{ type: 'link', text: url, href: linkHref(url) }]
+        })
     }),
   )
 }
@@ -206,5 +254,6 @@ export function stripFormatting(text: string): string {
 }
 
 function nodeText(node: RichNode): string {
-  return node.type === 'text' ? node.text : node.children.map(nodeText).join('')
+  if (node.type === 'text' || node.type === 'link') return node.text
+  return node.children.map(nodeText).join('')
 }

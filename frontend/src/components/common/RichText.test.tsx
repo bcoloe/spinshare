@@ -30,4 +30,19 @@ describe('RichText', () => {
     expect(mention.tagName).toBe('SPAN')
     expect(mention.closest('strong')).not.toBeNull()
   })
+
+  it('renders URLs as links that open safely in a new tab', () => {
+    renderText({ text: 'try **www.x.com** or https://y.com/a.' })
+    const www = screen.getByRole('link', { name: 'www.x.com' })
+    expect(www).toHaveAttribute('href', 'https://www.x.com')
+    expect(www).toHaveAttribute('target', '_blank')
+    expect(www).toHaveAttribute('rel', expect.stringContaining('noopener'))
+    expect(www.closest('strong')).not.toBeNull()
+    expect(screen.getByRole('link', { name: 'https://y.com/a' })).toHaveAttribute('href', 'https://y.com/a')
+  })
+
+  it('does not link non-web schemes', () => {
+    renderText({ text: 'javascript:alert(1)' })
+    expect(screen.queryByRole('link')).toBeNull()
+  })
 })

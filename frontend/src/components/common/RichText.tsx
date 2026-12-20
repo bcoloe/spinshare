@@ -1,6 +1,6 @@
 import { Fragment } from 'react'
 import type { ReactNode } from 'react'
-import { Text } from '@mantine/core'
+import { Anchor, Text } from '@mantine/core'
 import { parseRichText } from '../../utils/richText'
 import type { RichNode } from '../../utils/richText'
 
@@ -22,8 +22,8 @@ interface Props {
 }
 
 /**
- * Render user-authored text with its `**bold**` / `*italic*` formatting and
- * resolved mentions.
+ * Render user-authored text with its `**bold**` / `*italic*` formatting,
+ * bare URLs as links (opening in a new tab), and resolved mentions.
  *
  * Output is built from React elements only — never HTML — so there is nothing
  * to sanitize: any markup in the text renders as literal characters.
@@ -66,6 +66,22 @@ export default function RichText({ text, mentions = [], currentUsername }: Props
     nodes.map((node, i) => {
       const key = `${prefix}${i}`
       if (node.type === 'text') return renderPlain(node.text, key)
+      if (node.type === 'link') {
+        return (
+          <Anchor
+            key={key}
+            href={node.href}
+            target="_blank"
+            // ugc + nofollow: user-posted links shouldn't borrow our standing.
+            rel="noopener noreferrer nofollow ugc"
+            inherit
+            underline="always"
+            style={{ overflowWrap: 'anywhere' }}
+          >
+            {node.text}
+          </Anchor>
+        )
+      }
       const children = renderNodes(node.children, `${key}.`)
       return node.type === 'bold'
         ? <strong key={key}>{children}</strong>

@@ -17,15 +17,18 @@ import Italic, {
   underscorePasteRegex as italicUnderscorePaste,
 } from '@tiptap/extension-italic'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
+import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import Suggestion from '@tiptap/suggestion'
 import type { SuggestionKeyDownProps } from '@tiptap/suggestion'
 import { emojiFor } from '../../utils/emoji'
+import { findLinks } from '../../utils/links'
 import { docToMarkdown } from '../../utils/richTextDoc'
 
 /**
  * The rich editor's schema and behaviour, kept to exactly what the stored text
  * format can express: paragraphs, line breaks, bold and italic. Nothing else is
- * loaded, so markdown-ish typing like `# ` or `- ` stays plain text.
+ * loaded, so markdown-ish typing like `# ` or `- ` stays plain text. URLs are
+ * plain text too, only styled, since a link is just its URL when stored.
  */
 
 // `**x**` for bold; `*x*` or `_x_` for italic. Tiptap's `__x__` bold shortcut
@@ -87,6 +90,50 @@ const EmojiShortcodes = Extension.create({
           if (!emoji) return null
           const start = range.from + match[0].length - match[1].length
           state.tr.insertText(emoji, start, range.to)
+        },
+      }),
+    ]
+  },
+})
+
+/**
+ * Style URLs as links while typing, so the author sees what will be clickable.
+ * A decoration, not a mark: nothing about it is stored, and it uses the same
+ * detector as the renderer, so the two always agree.
+ */
+const LinkHighlight = Extension.create({
+  name: 'linkHighlight',
+  addProseMirrorPlugins() {
+    return [
+      new Plugin({
+        key: new PluginKey('linkHighlight'),
+        props: {
+          decorations: (state) => {
+            const decorations: Decoration[] = []
+            state.doc.descendants((block, blockPos) => {
+              if (!block.isTextblock) return true
+              // Adjacent text nodes (split by bold/italic) form one run; a hard
+              // break ends it, just as a line ends a URL in stored text.
+              let run = ''
+              let runStart = 0
+              const flush = () => {
+                for (const link of findLinks(run)) {
+                  decorations.push(
+                    Decoration.inline(runStart + link.start, runStart + link.end, { class: 'rich-link' }),
+                  )
+                }
+                run = ''
+              }
+              block.forEach((child, offset) => {
+                if (!child.isText) return flush()
+                if (!run) runStart = blockPos + 1 + offset
+                run += child.text
+              })
+              flush()
+              return false
+            })
+            return DecorationSet.create(state.doc, decorations)
+          },
         },
       }),
     ]
@@ -192,6 +239,7 @@ export function editorExtensions(config: EditorConfig): Extensions {
     StarBold,
     StarItalic,
     EmojiShortcodes,
+    LinkHighlight,
     Placeholder.configure({ placeholder: config.placeholder ?? '' }),
     maxLengthExtension(config.maxLength),
     suggestionExtension('emojiSuggestion', ':', config.emojiItems, config.suggestions),
