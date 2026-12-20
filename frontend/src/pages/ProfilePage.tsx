@@ -29,6 +29,7 @@ import { apiFetch, ApiError } from '../services/apiClient'
 import { getSpotifyConnectUrl, disconnectSpotify } from '../services/streamingService'
 import { usePlayer } from '../context/PlayerContext'
 import { isChatSoundEnabled, setChatSoundEnabled } from '../utils/chatSound'
+import { getSpotifyOpenMode, setSpotifyOpenMode, type SpotifyOpenMode } from '../utils/spotifyLinks'
 
 interface EditFormValues {
   username: string
@@ -62,6 +63,7 @@ export default function ProfilePage() {
   const [connectingSpotify, setConnectingSpotify] = useState(false)
   const [disconnectingSpotify, setDisconnectingSpotify] = useState(false)
   const [chatSound, setChatSound] = useState(isChatSoundEnabled)
+  const [spotifyOpenMode, setSpotifyOpenModeState] = useState<SpotifyOpenMode>(getSpotifyOpenMode)
   const [connectingApple, setConnectingApple] = useState(false)
   const [disconnectingApple, setDisconnectingApple] = useState(false)
   const [deleting, setDeleting] = useState(false)
@@ -386,6 +388,23 @@ export default function ProfilePage() {
                 />
               </div>
             )}
+            <div>
+              <Text size="xs" c="dimmed" mb={6}>Open Spotify links in (this device only)</Text>
+              <SegmentedControl
+                size="xs"
+                value={spotifyOpenMode}
+                onChange={(v) => {
+                  const mode = v as SpotifyOpenMode
+                  setSpotifyOpenMode(mode)
+                  setSpotifyOpenModeState(mode)
+                }}
+                data={[
+                  { label: 'Ask each time', value: 'ask' },
+                  { label: 'App', value: 'app' },
+                  { label: 'Web player', value: 'web' },
+                ]}
+              />
+            </div>
           </Stack>
         </div>
 
