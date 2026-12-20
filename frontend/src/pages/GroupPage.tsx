@@ -98,6 +98,17 @@ export default function GroupPage() {
     }, { replace: true })
   }
 
+  // A notification deep-links to a review via ?album=; once the user closes it,
+  // drop the param so a refresh or back navigation doesn't reopen it.
+  const clearFocusAlbum = () => {
+    if (!searchParams.has('album')) return
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev)
+      next.delete('album')
+      return next
+    }, { replace: true })
+  }
+
   const { favoriteId, toggleFavorite } = useFavoriteGroup()
 
   // Anonymous visitors may only browse the global group or bot groups —
@@ -276,6 +287,9 @@ export default function GroupPage() {
                   onChange={(v) => setSearchParams((prev) => {
                     const next = new URLSearchParams(prev)
                     next.set('tab', v)
+                    // A deep-linked album only means something on the tab it
+                    // was linked to; leaving that tab drops it.
+                    next.delete('album')
                     return next
                   })}
                   data={[
@@ -300,6 +314,7 @@ export default function GroupPage() {
                   isLoading={albumsLoading || membersLoading}
                   allowGuessing={group?.settings?.allow_guessing ?? true}
                   focusAlbumId={focusAlbumId}
+                  onCloseReview={clearFocusAlbum}
                 />
               </ScrollArea>
             )}
