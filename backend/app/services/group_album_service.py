@@ -888,10 +888,12 @@ class GroupAlbumService:
         """Return a deterministic, capped pool of users to present as guessing candidates.
 
         The pool always contains at least one nominator when one exists. Remaining slots
-        are filled from other group members sorted by user_id, so every member sees the
-        same choices for a given album (idempotent across callers). The final pool is then
-        shuffled with a per-album seed so the nominator does not always appear first while
-        every member still sees the options in the same order.
+        are filled by a random sample of the other group members, seeded per album, so
+        every member sees the same choices for a given album (idempotent across callers)
+        while the fillers rotate from album to album. Filling by a fixed order instead
+        (e.g. lowest user_id) would put the same members in every pool, making any other
+        nominator the obvious odd one out. The final pool is then shuffled with the same
+        seed so the nominator does not always appear first.
 
         Pool size is bounded by the group's ``guess_user_cap`` setting (default 5).
 
@@ -934,14 +936,17 @@ class GroupAlbumService:
         nominators = [u for u in all_members if u.id in nominator_ids]
         non_nominators = [u for u in all_members if u.id not in nominator_ids]
 
+        # A per-album seed keeps the pool and its order identical for every caller.
+        # Members are sorted by user_id above, so the seeded draws are reproducible.
+        rng = random.Random(group_album.album_id)
+
         pool = nominators[:cap]
         remaining = cap - len(pool)
         if remaining > 0:
-            pool.extend(non_nominators[:remaining])
+            pool.extend(rng.sample(non_nominators, min(remaining, len(non_nominators))))
 
-        # Shuffle the presentation order with a per-album seed so the nominator is not
-        # always listed first, while every member still sees the same ordering.
-        random.Random(group_album.album_id).shuffle(pool)
+        # Shuffle the presentation order so the nominator is not always listed first.
+        rng.shuffle(pool)
 
         is_global = group.is_global if group else False
         show_name_in_context = not is_global and not user.is_bot

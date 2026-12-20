@@ -947,6 +947,56 @@ class TestGetGuessOptions:
         # The nominator should not be first for every single album.
         assert any(first != sample_user.id for first in first_positions)
 
+    def test_filler_members_rotate_across_albums(
+        self,
+        group_album_service,
+        sample_group,
+        sample_user,
+        sample_group_service,
+        user_factory,
+        db_session,
+    ):
+        """Non-nominator slots are not always filled by the same (lowest-id) members.
+
+        Regression for #196: fillers were taken in user_id order, so the founding members
+        appeared in every pool and a later-joining nominator stood out as the odd one.
+        Here the nominator joined last; across many albums, every other member should
+        turn up as a filler at some point, not just the ``cap - 1`` lowest ids.
+        """
+        early = [user_factory(email=f"early{i}@test.com", username=f"early{i}") for i in range(5)]
+        for u in early:
+            sample_group_service.add_user(sample_group.id, u.id)
+        late_nominator = user_factory(email="late@test.com", username="late_nominator")
+        sample_group_service.add_user(sample_group.id, late_nominator.id)
+
+        settings = db_session.query(GroupSettings).filter_by(group_id=sample_group.id).first()
+        settings.guess_user_cap = 4
+        db_session.commit()
+
+        non_nominator_ids = {sample_user.id} | {u.id for u in early}
+        seen_fillers: set[int] = set()
+        for i in range(20):
+            album = Album(spotify_album_id=f"rotate-album-{i}", title=f"Rotate {i}", artist="Artist")
+            db_session.add(album)
+            db_session.flush()
+            ga = GroupAlbum(
+                group_id=sample_group.id,
+                album_id=album.id,
+                added_by=late_nominator.id,
+                selected_date=date.today(),
+            )
+            db_session.add(ga)
+            db_session.flush()
+
+            result = group_album_service.get_guess_options(sample_group.id, ga.id, early[0])
+            option_ids = [o.user_id for o in result.options]
+            assert len(option_ids) == 4
+            assert len(set(option_ids)) == 4
+            assert late_nominator.id in option_ids
+            seen_fillers |= set(option_ids) - {late_nominator.id}
+
+        assert seen_fillers == non_nominator_ids
+
     def test_non_member_forbidden(
         self,
         group_album_service,
