@@ -3,14 +3,17 @@
 from collections import Counter, defaultdict
 from collections.abc import Sequence
 from datetime import datetime
+from statistics import median, pstdev
 
 from app.models import (
+    Album,
     AlbumDeal,
     Group,
     GroupAlbum,
     GroupSettings,
     Message,
     NominationGuess,
+    Review,
     User,
     group_members,
 )
@@ -818,6 +821,186 @@ class GroupService:
             "decade_breakdown": decade_breakdown,
             "guess_histogram": guess_histogram,
             "member_guess_accuracy": member_guess_accuracy,
+        }
+
+    # ==================== ALBUM HIGHLIGHTS ====================
+
+    FAVORITE_MIN_AVG = 8.0
+    # Ratings an album needs before it can appear in any highlight list; capped
+    # by member count so small groups still get lists.
+    HIGHLIGHT_MIN_REVIEWS = 3
+    SHIT_LIST_MAX_MEDIAN = 6.0
+    # Population standard deviation, in rating points. 2.0 means ratings sit two
+    # points from the group mean on average: 4/7/10 (2.45) qualifies, 6/8/10
+    # (1.63) does not.
+    CONTROVERSIAL_MIN_SPREAD = 2.0
+
+    def get_album_highlights(self, group_id: int, viewer_id: int | None = None) -> dict:
+        """Return the group's favorite, least favorite, and most controversial albums.
+
+        Only surfaced albums (selected, or dealt to a member) are considered, so a
+        pending nomination is never revealed. Ratings are published, rated reviews
+        by current members — the same population as ``GroupAlbum.avg_rating`` —
+        but are fetched individually because the spread needs every rating.
+
+        Each list holds every qualifying album (uncapped):
+
+        - favorites: average >= 8.0, highest first.
+        - least_favorites: median <= 6.0, lowest median first. Median rather than
+          mean so one generous outlier can't rescue a widely panned album.
+        - controversial: population standard deviation of ratings >= 2.0,
+          widest spread first.
+
+        Nominators are withheld (``nominators_hidden``) on any album the viewer
+        could still guess the nominator of, matching the review history. Anonymous
+        viewers cannot guess, so they always see nominators.
+
+        Raises:
+            HTTPException 404: If group not found.
+        """
+        group = self.db.get(Group, group_id)
+        if not group:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Unable to find group with id {group_id}",
+            )
+
+        # DISTINCT membership: duplicate group_members rows would otherwise
+        # repeat a member's rating (see ReviewService._refresh_group_album_avgs).
+        members = (
+            select(group_members.c.user_id)
+            .where(group_members.c.group_id == group_id)
+            .distinct()
+            .subquery()
+        )
+        dealt_in_group = exists().where(
+            AlbumDeal.group_id == GroupAlbum.group_id,
+            AlbumDeal.album_id == GroupAlbum.album_id,
+        )
+        surfaced_album_ids = (
+            select(GroupAlbum.album_id)
+            .where(
+                GroupAlbum.group_id == group_id,
+                or_(GroupAlbum.selected_date.isnot(None), dealt_in_group),
+            )
+            .distinct()
+        )
+
+        ratings: dict[int, list[float]] = defaultdict(list)
+        for album_id, rating in self.db.execute(
+            select(Review.album_id, Review.rating)
+            .join(members, members.c.user_id == Review.user_id)
+            .where(
+                Review.album_id.in_(surfaced_album_ids),
+                Review.is_draft == False,  # noqa: E712
+                Review.rating.isnot(None),
+            )
+            # Deterministic accumulation order, matching the cached averages.
+            .order_by(Review.album_id, Review.id)
+        ).all():
+            ratings[album_id].append(rating)
+
+        member_count = self.db.scalar(select(func.count()).select_from(members)) or 0
+        min_reviews = max(1, min(self.HIGHLIGHT_MIN_REVIEWS, member_count))
+        eligible = {aid: rs for aid, rs in ratings.items() if len(rs) >= min_reviews}
+        if not eligible:
+            return {"favorites": [], "least_favorites": [], "controversial": []}
+
+        stats = {
+            aid: {
+                "avg_rating": round(sum(rs) / len(rs), 2),
+                "review_count": len(rs),
+                "median_rating": round(median(rs), 2),
+                "rating_spread": round(pstdev(rs), 2),
+                "min_rating": min(rs),
+                "max_rating": max(rs),
+            }
+            for aid, rs in eligible.items()
+        }
+
+        # Ties break on review count (more agreement is stronger signal), then id
+        # so the lists are stable between requests.
+        by_avg = sorted(stats, key=lambda a: (-stats[a]["avg_rating"], -stats[a]["review_count"], a))
+        favorites = [a for a in by_avg if stats[a]["avg_rating"] >= self.FAVORITE_MIN_AVG]
+        # A median at or under 6 cannot coexist with an 8+ average at 3+ ratings,
+        # so the two lists never overlap.
+        least = sorted(
+            (a for a in stats if stats[a]["median_rating"] <= self.SHIT_LIST_MAX_MEDIAN),
+            key=lambda a: (stats[a]["median_rating"], stats[a]["avg_rating"], a),
+        )
+        controversial = sorted(
+            (a for a in stats if stats[a]["rating_spread"] >= self.CONTROVERSIAL_MIN_SPREAD),
+            key=lambda a: (-stats[a]["rating_spread"], -stats[a]["review_count"], a),
+        )
+
+        shown = set(favorites) | set(least) | set(controversial)
+        albums = {
+            a.id: a for a in self.db.scalars(select(Album).where(Album.id.in_(shown))).all()
+        }
+        nominators: dict[int, set[str]] = defaultdict(set)
+        nominator_ids: dict[int, set[int]] = defaultdict(set)
+        for album_id, user_id, username in self.db.execute(
+            select(GroupAlbum.album_id, User.id, User.username)
+            .join(User, User.id == GroupAlbum.added_by)
+            .where(GroupAlbum.group_id == group_id, GroupAlbum.album_id.in_(shown))
+        ).all():
+            nominators[album_id].add(username)
+            nominator_ids[album_id].add(user_id)
+
+        hidden = self._albums_with_open_guess(group, viewer_id, shown, nominator_ids)
+
+        def build(album_id: int) -> dict:
+            album = albums[album_id]
+            is_hidden = album_id in hidden
+            return {
+                "album_id": album_id,
+                "title": album.title,
+                "artist": album.artist,
+                "cover_url": album.cover_url,
+                "release_date": album.release_date,
+                **stats[album_id],
+                "nominators": [] if is_hidden else sorted(nominators.get(album_id, ())),
+                "nominators_hidden": is_hidden,
+            }
+
+        return {
+            "favorites": [build(a) for a in favorites],
+            "least_favorites": [build(a) for a in least],
+            "controversial": [build(a) for a in controversial],
+        }
+
+    def _albums_with_open_guess(
+        self,
+        group: Group,
+        viewer_id: int | None,
+        album_ids: set[int],
+        nominator_ids: dict[int, set[int]],
+    ) -> set[int]:
+        """Albums whose nominator the viewer may still guess, so must not be shown.
+
+        Open when the group allows guessing, the album has a nominator, the viewer
+        did not nominate it, and the viewer has no guess on any of the album's
+        rows in this group (co-nominations share one guess).
+        """
+        if viewer_id is None or not album_ids:
+            return set()
+        if not (group.settings and group.settings.allow_guessing):
+            return set()
+        guessed = set(
+            self.db.scalars(
+                select(GroupAlbum.album_id)
+                .join(NominationGuess, NominationGuess.group_album_id == GroupAlbum.id)
+                .where(
+                    GroupAlbum.group_id == group.id,
+                    GroupAlbum.album_id.in_(album_ids),
+                    NominationGuess.guessing_user_id == viewer_id,
+                )
+            ).all()
+        )
+        return {
+            a
+            for a in album_ids
+            if nominator_ids.get(a) and viewer_id not in nominator_ids[a] and a not in guessed
         }
 
     # ==================== MEMBERS ====================

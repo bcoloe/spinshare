@@ -361,6 +361,50 @@ class TestGroupStats:
         assert resp.status_code == status.HTTP_403_FORBIDDEN
 
 
+class TestGroupAlbumHighlights:
+    def test_get_highlights_success(self, client, mock_group_service):
+        mock_group_service.get_group_by_id.return_value = make_mock_group()
+        item = {
+            "album_id": 7,
+            "title": "OK Computer",
+            "artist": "Radiohead",
+            "cover_url": None,
+            "release_date": "1997",
+            "avg_rating": 9.1,
+            "median_rating": 9.0,
+            "review_count": 3,
+            "rating_spread": 0.4,
+            "min_rating": 8.5,
+            "max_rating": 9.5,
+            "nominators": ["alice"],
+        }
+        mock_group_service.get_album_highlights.return_value = {
+            "favorites": [item],
+            "least_favorites": [],
+            "controversial": [item],
+        }
+
+        resp = client.get("/groups/1/stats/albums")
+
+        assert resp.status_code == status.HTTP_200_OK
+        data = resp.json()
+        assert data["favorites"][0]["nominators"] == ["alice"]
+        assert data["least_favorites"] == []
+        mock_group_service.require_public_or_member.assert_called_once()
+        # Anonymous caller: no viewer to withhold nominators from.
+        mock_group_service.get_album_highlights.assert_called_once_with(1, viewer_id=None)
+
+    def test_get_highlights_non_member_forbidden(self, client, mock_group_service):
+        from fastapi import HTTPException
+        mock_group_service.get_group_by_id.return_value = make_mock_group(is_public=False)
+        mock_group_service.require_public_or_member.side_effect = HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Access denied"
+        )
+        resp = client.get("/groups/1/stats/albums")
+        assert resp.status_code == status.HTTP_403_FORBIDDEN
+        mock_group_service.get_album_highlights.assert_not_called()
+
+
 class TestGroupRoles:
     def test_update_role_success(self, client, mock_group_service):
         mock_group_service.get_group_members.return_value = [

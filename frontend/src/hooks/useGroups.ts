@@ -78,6 +78,16 @@ export function useGroupStats(groupId: number) {
   })
 }
 
+export function useGroupAlbumHighlights(groupId: number) {
+  return useQuery({
+    // Nested under 'stats' so anything invalidating group stats refreshes these too.
+    queryKey: ['groups', groupId, 'stats', 'albums'],
+    queryFn: () => groupService.getAlbumHighlights(groupId),
+    enabled: !!groupId,
+    staleTime: 2 * 60 * 1000,
+  })
+}
+
 export function useCreateGroup() {
   const qc = useQueryClient()
   return useMutation({

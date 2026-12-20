@@ -5,6 +5,7 @@ import type {
   GroupMemberResponse,
   GroupModify,
   GroupResponse,
+  GroupAlbumHighlightsResponse,
   GroupStatsResponse,
   ParticipationResponse,
 } from '../types/group'
@@ -63,6 +64,10 @@ export const groupService = {
 
   getStats(groupId: number): Promise<GroupStatsResponse> {
     return apiFetch(`/groups/${groupId}/stats`)
+  },
+
+  getAlbumHighlights(groupId: number): Promise<GroupAlbumHighlightsResponse> {
+    return apiFetch(`/groups/${groupId}/stats/albums`)
   },
 
   getParticipation(groupId: number): Promise<ParticipationResponse> {

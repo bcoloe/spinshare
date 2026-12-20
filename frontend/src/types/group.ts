@@ -90,6 +90,30 @@ export interface GroupStatsResponse {
   member_guess_accuracy: MemberGuessAccuracyItem[]
 }
 
+export interface GroupAlbumHighlight {
+  album_id: number
+  title: string
+  artist: string
+  cover_url: string | null
+  release_date: string | null
+  avg_rating: number
+  median_rating: number
+  review_count: number
+  /** Population standard deviation of member ratings. */
+  rating_spread: number
+  min_rating: number
+  max_rating: number
+  nominators: string[]
+  /** True while the viewer can still guess the nominator; `nominators` is then empty. */
+  nominators_hidden: boolean
+}
+
+export interface GroupAlbumHighlightsResponse {
+  favorites: GroupAlbumHighlight[]
+  least_favorites: GroupAlbumHighlight[]
+  controversial: GroupAlbumHighlight[]
+}
+
 export interface GroupCreate {
   name: string
   is_public: boolean
