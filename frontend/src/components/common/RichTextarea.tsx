@@ -9,6 +9,7 @@ import { searchEmoji } from '../../utils/emoji'
 import { docToMarkdown, markdownToDoc } from '../../utils/richTextDoc'
 import type { GroupMemberResponse } from '../../types/group'
 import EmojiPicker from './EmojiPicker'
+import LinkControl from './LinkControl'
 import { editorExtensions } from './richEditorExtensions'
 import type { ActiveSuggestion } from './richEditorExtensions'
 
@@ -57,7 +58,10 @@ interface Props {
  *
  * Formatting shows as formatting, not markers: typing `**word**` or `*word*`
  * turns it bold or italic on the spot, as do the toolbar buttons and
- * Ctrl/Cmd+B / Ctrl/Cmd+I. `:shortcode:` becomes its emoji, with autocomplete
+ * Ctrl/Cmd+B / Ctrl/Cmd+I. The link button (Ctrl/Cmd+K) puts a link on the
+ * selected text or edits the one under the caret; pasting a web address over a
+ * selection links it too, and typing `[text](address)` becomes a link. Bare
+ * URLs are highlighted as the links they'll render as. `:shortcode:` becomes its emoji, with autocomplete
  * and a picker, and — when `members` is given — `@handle` autocompletes.
  *
  * The value going in and out is still plain stored text (see `richText.ts`),
@@ -82,6 +86,7 @@ export default function RichTextarea({
   const labelId = useId()
   const [suggestion, setSuggestion] = useState<ActiveSuggestion | null>(null)
   const [highlighted, setHighlighted] = useState(0)
+  const [linkOpen, setLinkOpen] = useState(false)
 
   // The editor's extensions are built once; everything they call back into is
   // read through refs so it always sees the current props and state.
@@ -169,6 +174,10 @@ export default function RichTextarea({
         handleKeyDown: (_view, event) => {
           // An open suggestion list owns Enter; its plugin handles it next.
           if (latest.current.suggestion) return false
+          if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+            setLinkOpen(true)
+            return true
+          }
           latest.current.onKeyDown?.(event)
           if (event.defaultPrevented) return true
           const submit = latest.current.onSubmit
@@ -287,6 +296,13 @@ export default function RichTextarea({
                 >
                   <IconItalic size={15} />
                 </RichTextEditor.Control>
+                <LinkControl
+                  editor={editor}
+                  opened={linkOpen && !disabled}
+                  onOpenedChange={setLinkOpen}
+                  shortcut={`${MOD_KEY}K`}
+                  disabled={disabled}
+                />
               </RichTextEditor.ControlsGroup>
               <EmojiPicker onSelect={insertEmoji} disabled={disabled} />
             </RichTextEditor.Toolbar>

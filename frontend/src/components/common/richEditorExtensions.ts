@@ -6,6 +6,7 @@ import Text from '@tiptap/extension-text'
 import HardBreak from '@tiptap/extension-hard-break'
 import History from '@tiptap/extension-history'
 import Placeholder from '@tiptap/extension-placeholder'
+import Link from '@tiptap/extension-link'
 import Bold, {
   starInputRegex as boldStarInput,
   starPasteRegex as boldStarPaste,
@@ -17,15 +18,19 @@ import Italic, {
   underscorePasteRegex as italicUnderscorePaste,
 } from '@tiptap/extension-italic'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
+import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import Suggestion from '@tiptap/suggestion'
 import type { SuggestionKeyDownProps } from '@tiptap/suggestion'
 import { emojiFor } from '../../utils/emoji'
+import { findLinks, normalizeLinkTarget } from '../../utils/links'
 import { docToMarkdown } from '../../utils/richTextDoc'
 
 /**
  * The rich editor's schema and behaviour, kept to exactly what the stored text
- * format can express: paragraphs, line breaks, bold and italic. Nothing else is
- * loaded, so markdown-ish typing like `# ` or `- ` stays plain text.
+ * format can express: paragraphs, line breaks, bold, italic and labelled links.
+ * Nothing else is loaded, so markdown-ish typing like `# ` or `- ` stays plain
+ * text. Bare URLs are plain text too, only styled, since that is all they are
+ * when stored.
  */
 
 // `**x**` for bold; `*x*` or `_x_` for italic. Tiptap's `__x__` bold shortcut
@@ -87,6 +92,129 @@ const EmojiShortcodes = Extension.create({
           if (!emoji) return null
           const start = range.from + match[0].length - match[1].length
           state.tr.insertText(emoji, start, range.to)
+        },
+      }),
+    ]
+  },
+})
+
+// `[label](target)` just typed (ending at the caret) or anywhere in a paste.
+const LABELLED_TYPED = /\[([^[\]\n]+)\]\(([^\s()<>"\\]+)\)$/
+const LABELLED_PASTED = /\[([^[\]\n]+)\]\(([^\s()<>"\\]+)\)/g
+
+/**
+ * Labelled links, as the `link` mark. Clicking one in the editor places the
+ * caret rather than following it; the toolbar's link control edits it.
+ *
+ * Tiptap's own autolink and paste handling are off — they use a different URL
+ * detector (which, for one, links email addresses) — in favour of rules built
+ * on `links.ts`: selecting text and pasting a web address links the text, and
+ * typing or pasting `[label](target)` becomes a link on the spot. Typing past
+ * the end of a link doesn't extend it.
+ */
+const WebLink = Link.extend({
+  inclusive: false,
+
+  addInputRules() {
+    const type = this.type
+    return [
+      new InputRule({
+        find: LABELLED_TYPED,
+        handler: ({ state, range, match }) => {
+          const href = normalizeLinkTarget(match[2])
+          if (!href) return null
+          const marks = state.doc.resolve(range.from).marks().filter((m) => m.type !== type)
+          state.tr
+            .replaceWith(range.from, range.to, state.schema.text(match[1], [...marks, type.create({ href })]))
+            .removeStoredMark(type)
+        },
+      }),
+    ]
+  },
+
+  addPasteRules() {
+    const type = this.type
+    return [
+      new PasteRule({
+        find: LABELLED_PASTED,
+        handler: ({ state, range, match }) => {
+          const href = normalizeLinkTarget(match[2])
+          if (!href) return null
+          const marks = state.doc.resolve(range.from).marks().filter((m) => m.type !== type)
+          state.tr.replaceWith(range.from, range.to, state.schema.text(match[1], [...marks, type.create({ href })]))
+        },
+      }),
+    ]
+  },
+
+  addProseMirrorPlugins() {
+    const type = this.type
+    return [
+      ...(this.parent?.() ?? []),
+      new Plugin({
+        key: new PluginKey('pasteLinkOverSelection'),
+        props: {
+          handlePaste: (view, event) => {
+            const { from, to, empty } = view.state.selection
+            if (empty) return false
+            const pasted = event.clipboardData?.getData('text/plain').trim() ?? ''
+            const href = /\s/.test(pasted) ? null : normalizeLinkTarget(pasted)
+            if (!href) return false
+            view.dispatch(view.state.tr.addMark(from, to, type.create({ href })))
+            return true
+          },
+        },
+      }),
+    ]
+  },
+}).configure({
+  openOnClick: false,
+  autolink: false,
+  linkOnPaste: false,
+  // Plain styling in the editor: no new-tab target, and the class gives it the
+  // same look as a highlighted bare URL.
+  HTMLAttributes: { target: null, rel: null, class: 'rich-link' },
+  isAllowedUri: (url) => normalizeLinkTarget(url) !== null,
+})
+
+/**
+ * Style URLs as links while typing, so the author sees what will be clickable.
+ * A decoration, not a mark: nothing about it is stored, and it uses the same
+ * detector as the renderer, so the two always agree.
+ */
+const LinkHighlight = Extension.create({
+  name: 'linkHighlight',
+  addProseMirrorPlugins() {
+    return [
+      new Plugin({
+        key: new PluginKey('linkHighlight'),
+        props: {
+          decorations: (state) => {
+            const decorations: Decoration[] = []
+            state.doc.descendants((block, blockPos) => {
+              if (!block.isTextblock) return true
+              // Adjacent text nodes (split by bold/italic) form one run; a hard
+              // break ends it, just as a line ends a URL in stored text.
+              let run = ''
+              let runStart = 0
+              const flush = () => {
+                for (const link of findLinks(run)) {
+                  decorations.push(
+                    Decoration.inline(runStart + link.start, runStart + link.end, { class: 'rich-link' }),
+                  )
+                }
+                run = ''
+              }
+              block.forEach((child, offset) => {
+                if (!child.isText) return flush()
+                if (!run) runStart = blockPos + 1 + offset
+                run += child.text
+              })
+              flush()
+              return false
+            })
+            return DecorationSet.create(state.doc, decorations)
+          },
         },
       }),
     ]
@@ -191,7 +319,9 @@ export function editorExtensions(config: EditorConfig): Extensions {
     History,
     StarBold,
     StarItalic,
+    WebLink,
     EmojiShortcodes,
+    LinkHighlight,
     Placeholder.configure({ placeholder: config.placeholder ?? '' }),
     maxLengthExtension(config.maxLength),
     suggestionExtension('emojiSuggestion', ':', config.emojiItems, config.suggestions),

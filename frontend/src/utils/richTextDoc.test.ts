@@ -7,14 +7,15 @@ import Text from '@tiptap/extension-text'
 import HardBreak from '@tiptap/extension-hard-break'
 import Bold from '@tiptap/extension-bold'
 import Italic from '@tiptap/extension-italic'
+import Link from '@tiptap/extension-link'
 import { docToMarkdown, markdownToDoc } from './richTextDoc'
 import { parseRichText } from './richText'
 
-const schema = getSchema([Document, Paragraph, Text, HardBreak, Bold, Italic])
+const schema = getSchema([Document, Paragraph, Text, HardBreak, Bold, Italic, Link])
 const toDoc = (text: string) => ProseMirrorNode.fromJSON(schema, markdownToDoc(text))
 const roundTrip = (text: string) => docToMarkdown(toDoc(text))
 
-type Run = [string, ...('bold' | 'italic')[]]
+type Run = [string, ...('bold' | 'italic' | `link:${string}`)[]]
 /** Build a one-paragraph doc from formatted runs, as the editor would hold it. */
 function docOf(...runs: Run[]) {
   return ProseMirrorNode.fromJSON(schema, {
@@ -24,7 +25,13 @@ function docOf(...runs: Run[]) {
       content: runs.map(([text, ...marks]) => ({
         type: 'text',
         text,
-        ...(marks.length ? { marks: marks.map((type) => ({ type })) } : {}),
+        ...(marks.length
+          ? {
+              marks: marks.map((mark) =>
+                mark.startsWith('link:') ? { type: 'link', attrs: { href: mark.slice(5) } } : { type: mark },
+              ),
+            }
+          : {}),
       })),
     }],
   })
@@ -82,4 +89,40 @@ describe('markdownToDoc / docToMarkdown', () => {
       })
     }
   }
+
+  it('stores URLs unescaped and reads them back as typed', () => {
+    const doc = docOf(['see '], ['https://x.com/_next/*a*/b', 'bold'])
+    const text = docToMarkdown(doc)
+    expect(text).toBe('see **https://x.com/_next/*a*/b**')
+    expect(toDoc(text).toJSON()).toEqual(doc.toJSON())
+  })
+
+  describe('labelled links', () => {
+    it.each([
+      ['a link', [['see '], ['this', 'link:https://x.com'], [' now']], 'see [this](https://x.com) now'],
+      ['a bold link', [['go', 'bold', 'link:https://x.com']], '**[go](https://x.com)**'],
+      ['a link inside bold text', [['so ', 'bold'], ['go', 'bold', 'link:https://x.com']], '**so [go](https://x.com)**'],
+      ['formatting inside a label', [['a ', 'link:https://x.com'], ['b', 'italic', 'link:https://x.com']], '[a *b*](https://x.com)'],
+      ['adjacent links', [['a', 'link:https://x.com'], ['b', 'link:https://y.com']], '[a](https://x.com)[b](https://y.com)'],
+      ['brackets in a label', [['[1]', 'link:https://x.com']], '[\\[1\\]](https://x.com)'],
+    ] as [string, Run[], string][])('writes and reads back %s', (_, runs, stored) => {
+      const doc = docOf(...runs)
+      expect(docToMarkdown(doc)).toBe(stored)
+      expect(toDoc(stored).toJSON()).toEqual(doc.toJSON())
+    })
+
+    it('keeps link-shaped text typed as plain text literal', () => {
+      const doc = docOf(['[a](x.com)'])
+      expect(docToMarkdown(doc)).toBe('[a\\](x.com)')
+      expect(roundTrip('[a\\](x.com)')).toBe('[a\\](x.com)')
+    })
+
+    it('drops a link to anything but a web address, keeping its text', () => {
+      expect(docToMarkdown(docOf(['hi', 'link:javascript:alert(1)']))).toBe('hi')
+    })
+
+    it('normalizes the stored target', () => {
+      expect(docToMarkdown(docOf(['hi', 'link:test.com']))).toBe('[hi](https://test.com)')
+    })
+  })
 })

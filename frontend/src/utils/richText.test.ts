@@ -105,3 +105,116 @@ describe('stripFormatting', () => {
     expect(stripFormatting('5\\*3')).toBe('5*3')
   })
 })
+
+describe('links', () => {
+  const link = (text: string, href = text): RichNode => ({ type: 'url', text, href })
+
+  it('parses bare URLs as links', () => {
+    expect(parseRichText('listen: https://x.com/a now')).toEqual([
+      t('listen: '),
+      link('https://x.com/a'),
+      t(' now'),
+    ])
+  })
+
+  it('gives www links an https href', () => {
+    expect(parseRichText('www.x.com')).toEqual([link('www.x.com', 'https://www.x.com')])
+  })
+
+  it('never reads formatting inside a URL', () => {
+    expect(parseRichText('https://x.com/*a*/_b_ ok')).toEqual([link('https://x.com/*a*/_b'), t('_ ok')])
+    expect(parseRichText('*a https://x.com/b*c d*')).toEqual([i(t('a '), link('https://x.com/b*c'), t(' d'))])
+  })
+
+  it('lets formatting wrap a URL', () => {
+    expect(parseRichText('**https://x.com**')).toEqual([b(link('https://x.com'))])
+    expect(parseRichText('_https://x.com_')).toEqual([i(link('https://x.com'))])
+  })
+
+  it('reads escaped markers inside older stored URLs back as the URL', () => {
+    expect(parseRichText('https://x.com/\\_next/\\*')).toEqual([link('https://x.com/_next/'), t('*')])
+  })
+
+  it('keeps several links on a line in order', () => {
+    expect(parseRichText('https://a.com *and* https://b.com')).toEqual([
+      link('https://a.com'),
+      t(' '),
+      i(t('and')),
+      t(' '),
+      link('https://b.com'),
+    ])
+  })
+
+  it('leaves stray private-use characters as text', () => {
+    expect(parseRichText(' hi')).toEqual([t(' hi')])
+  })
+
+  it('does not escape markers inside URLs', () => {
+    expect(escapeFormatting('*x* https://x.com/_a*b')).toBe('\\*x\\* https://x.com/_a*b')
+  })
+
+  it('strips to the URL text', () => {
+    expect(stripFormatting('**see** https://x.com/*a*')).toBe('see https://x.com/*a*')
+  })
+})
+
+describe('labelled links', () => {
+  const link = (href: string, ...children: RichNode[]): RichNode => ({ type: 'link', href, children })
+
+  it('parses [label](target), giving bare domains https', () => {
+    expect(parseRichText('see [this](test.com) now')).toEqual([
+      t('see '),
+      link('https://test.com', t('this')),
+      t(' now'),
+    ])
+  })
+
+  it('parses formatting inside the label', () => {
+    expect(parseRichText('[a **b**](https://x.com)')).toEqual([link('https://x.com', t('a '), b(t('b')))])
+  })
+
+  it('lets formatting wrap the link', () => {
+    expect(parseRichText('**[a](x.com)** and *see [b](y.com)*')).toEqual([
+      b(link('https://x.com', t('a'))),
+      t(' and '),
+      i(t('see '), link('https://y.com', t('b'))),
+    ])
+  })
+
+  it('never pairs markers across a link edge', () => {
+    expect(parseRichText('*a [b*](x.com)')).toEqual([t('*a '), link('https://x.com', t('b*'))])
+  })
+
+  it('does not read a URL label or target as a bare URL', () => {
+    expect(parseRichText('[https://x.com](https://y.com)')).toEqual([
+      link('https://y.com', t('https://x.com')),
+    ])
+  })
+
+  it('leaves links to non-web targets as text', () => {
+    expect(parseRichText('[x](javascript:alert)')).toEqual([t('[x](javascript:alert)')])
+    expect(parseRichText('[x](not a url)')).toEqual([t('[x](not a url)')])
+  })
+
+  it('reads escaped brackets as literal', () => {
+    expect(parseRichText('[a\\](x.com)')).toEqual([t('[a](x.com)')])
+    expect(parseRichText('[a \\[1\\]](x.com)')).toEqual([link('https://x.com', t('a [1]'))])
+  })
+
+  it('mixes with bare URLs on one line', () => {
+    expect(parseRichText('[a](x.com) https://y.com')).toEqual([
+      link('https://x.com', t('a')),
+      t(' '),
+      { type: 'url', text: 'https://y.com', href: 'https://y.com' },
+    ])
+  })
+
+  it('escapes only a ] before ( in running text, and all brackets in labels', () => {
+    expect(escapeFormatting('[sic] [a](b)')).toBe('[sic] [a\\](b)')
+    expect(escapeFormatting('a [1]', { inLabel: true })).toBe('a \\[1\\]')
+  })
+
+  it('strips to the label', () => {
+    expect(stripFormatting('see [**this**](x.com)')).toBe('see this')
+  })
+})
