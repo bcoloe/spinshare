@@ -33,6 +33,199 @@ class TestGroupStatsDoesNotLoadReviews:
         assert "reviews" not in ga.albums.__dict__
 
 
+class TestGroupAlbumHighlights:
+    """get_album_highlights: favorites, least favorites, controversial."""
+
+    @pytest.fixture
+    def members(self, db_session, sample_group, sample_user, user_factory):
+        others = [
+            user_factory(email=f"m{i}@test.com", username=f"member{i}") for i in range(2)
+        ]
+        for u in others:
+            db_session.execute(
+                group_members.insert().values(
+                    group_id=sample_group.id, user_id=u.id, role=GroupRole.Member.value
+                )
+            )
+        db_session.commit()
+        return [sample_user, *others]
+
+    @pytest.fixture
+    def add_album(self, db_session, sample_group):
+        counter = iter(range(1000))
+
+        def _add(ratings, *, nominator, selected=True, reviewers):
+            n = next(counter)
+            album = Album(spotify_album_id=f"hl_{n}", title=f"Album {n}", artist="Artist")
+            db_session.add(album)
+            db_session.flush()
+            db_session.add(
+                GroupAlbum(
+                    group_id=sample_group.id,
+                    album_id=album.id,
+                    added_by=nominator.id,
+                    selected_date=datetime.now(timezone.utc) if selected else None,
+                )
+            )
+            for user, rating in zip(reviewers, ratings):
+                db_session.add(Review(album_id=album.id, user_id=user.id, rating=rating))
+            db_session.commit()
+            return album
+
+        return _add
+
+    def test_empty_group(self, sample_group_service, sample_group):
+        result = sample_group_service.get_album_highlights(sample_group.id)
+        assert result == {"favorites": [], "least_favorites": [], "controversial": []}
+
+    def test_missing_group_404(self, sample_group_service):
+        with pytest.raises(HTTPException) as exc:
+            sample_group_service.get_album_highlights(999_999)
+        assert exc.value.status_code == status.HTTP_404_NOT_FOUND
+
+    def test_lists(self, sample_group_service, sample_group, members, add_album):
+        loved = add_album([9, 9, 9.5], nominator=members[1], reviewers=members)
+        liked = add_album([8, 8, 8], nominator=members[0], reviewers=members)
+        hated = add_album([1, 2, 1.5], nominator=members[2], reviewers=members)
+        split = add_album([1, 10, 5], nominator=members[0], reviewers=members)
+
+        result = sample_group_service.get_album_highlights(sample_group.id)
+
+        assert [a["album_id"] for a in result["favorites"]] == [loved.id, liked.id]
+        assert result["favorites"][0]["nominators"] == ["member0"]
+        assert result["favorites"][0]["avg_rating"] == pytest.approx(9.17)
+        assert [a["album_id"] for a in result["least_favorites"]] == [hated.id, split.id]
+        controversial = [a["album_id"] for a in result["controversial"]]
+        assert controversial[0] == split.id
+        # Only the 1/10/5 split clears the spread cutoff.
+        assert controversial == [split.id]
+        top = result["controversial"][0]
+        assert (top["min_rating"], top["max_rating"]) == (1, 10)
+
+    def test_shit_list_uses_median_with_cap(
+        self, sample_group_service, sample_group, members, add_album
+    ):
+        # Mean 5.17 but median 6.5: one harsh rating doesn't make the list.
+        add_album([6.5, 7, 2], nominator=members[0], reviewers=members)
+        # Mean 4.0 but median 1: one generous rating doesn't save it.
+        panned = add_album([1, 1, 10], nominator=members[0], reviewers=members)
+        borderline = add_album([6, 6, 6], nominator=members[0], reviewers=members)
+
+        result = sample_group_service.get_album_highlights(sample_group.id)
+
+        least = result["least_favorites"]
+        assert [a["album_id"] for a in least] == [panned.id, borderline.id]
+        assert least[0]["median_rating"] == 1
+
+    def test_controversial_cutoff(self, sample_group_service, sample_group, members, add_album):
+        divisive = add_album([4, 7, 10], nominator=members[0], reviewers=members)  # spread 2.45
+        add_album([6, 8, 10], nominator=members[0], reviewers=members)  # spread 1.63
+
+        result = sample_group_service.get_album_highlights(sample_group.id)
+
+        assert [a["album_id"] for a in result["controversial"]] == [divisive.id]
+
+    def test_lists_are_uncapped(self, sample_group_service, sample_group, members, add_album):
+        for _ in range(12):
+            add_album([9, 9, 9], nominator=members[0], reviewers=members)
+
+        result = sample_group_service.get_album_highlights(sample_group.id)
+
+        assert len(result["favorites"]) == 12
+
+    def test_hides_nominators_until_viewer_guesses(
+        self, db_session, sample_group_service, sample_group, members, add_album
+    ):
+        from app.models import NominationGuess
+
+        album = add_album([9, 9, 9], nominator=members[2], reviewers=members)
+
+        result = sample_group_service.get_album_highlights(sample_group.id, viewer_id=members[1].id)
+        fav = result["favorites"][0]
+        assert fav["nominators_hidden"] is True
+        assert fav["nominators"] == []
+
+        ga = db_session.scalars(select(GroupAlbum).where(GroupAlbum.album_id == album.id)).one()
+        db_session.add(
+            NominationGuess(
+                group_album_id=ga.id,
+                guessing_user_id=members[1].id,
+                guessed_user_id=members[2].id,
+                correct=True,
+            )
+        )
+        db_session.commit()
+
+        result = sample_group_service.get_album_highlights(sample_group.id, viewer_id=members[1].id)
+        fav = result["favorites"][0]
+        assert fav["nominators_hidden"] is False
+        assert fav["nominators"] == ["member1"]
+
+    def test_nominator_sees_own_nomination(
+        self, sample_group_service, sample_group, members, add_album
+    ):
+        add_album([9, 9, 9], nominator=members[2], reviewers=members)
+
+        result = sample_group_service.get_album_highlights(sample_group.id, viewer_id=members[2].id)
+
+        assert result["favorites"][0]["nominators"] == ["member1"]
+
+    def test_nominators_shown_when_guessing_disabled(
+        self, db_session, sample_group_service, sample_group, members, add_album
+    ):
+        sample_group.settings.allow_guessing = False
+        db_session.commit()
+        add_album([9, 9, 9], nominator=members[2], reviewers=members)
+
+        result = sample_group_service.get_album_highlights(sample_group.id, viewer_id=members[1].id)
+
+        assert result["favorites"][0]["nominators_hidden"] is False
+
+    def test_excludes_pending_and_under_reviewed(
+        self, sample_group_service, sample_group, members, add_album
+    ):
+        add_album([10, 10, 10], nominator=members[0], reviewers=members, selected=False)
+        add_album([10, 10], nominator=members[0], reviewers=members[:2])
+
+        result = sample_group_service.get_album_highlights(sample_group.id)
+
+        assert result["favorites"] == []
+
+    def test_ignores_non_member_and_draft_reviews(
+        self, db_session, sample_group_service, sample_group, members, add_album, user_factory
+    ):
+        album = add_album([9, 9, 9], nominator=members[0], reviewers=members)
+        outsider = user_factory(email="out@test.com", username="outsider")
+        drafter = user_factory(email="draft@test.com", username="drafter")
+        db_session.execute(
+            group_members.insert().values(
+                group_id=sample_group.id, user_id=drafter.id, role=GroupRole.Member.value
+            )
+        )
+        db_session.add(Review(album_id=album.id, user_id=outsider.id, rating=0))
+        db_session.add(Review(album_id=album.id, user_id=drafter.id, rating=0, is_draft=True))
+        db_session.commit()
+
+        result = sample_group_service.get_album_highlights(sample_group.id)
+
+        fav = result["favorites"][0]
+        assert fav["review_count"] == 3
+        assert fav["avg_rating"] == 9
+
+    def test_co_nominated_album_lists_all_nominators(
+        self, db_session, sample_group_service, sample_group, members, add_album
+    ):
+        album = add_album([9, 9, 9], nominator=members[2], reviewers=members)
+        db_session.add(
+            GroupAlbum(group_id=sample_group.id, album_id=album.id, added_by=members[1].id)
+        )
+        db_session.commit()
+
+        result = sample_group_service.get_album_highlights(sample_group.id)
+
+        assert result["favorites"][0]["nominators"] == ["member0", "member1"]
+
+
 class TestGroupServiceCreate:
     def test_create_group_successful(self, sample_group_service, sample_user):
         """Test successful creation of a new group"""

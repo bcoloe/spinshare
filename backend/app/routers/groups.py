@@ -11,6 +11,7 @@ from app.models import User
 from app.models.group import GroupRole
 from app.schemas.group import (
     AddMemberRequest,
+    GroupAlbumHighlightsResponse,
     GroupCreate,
     GroupDetailResponse,
     GroupMemberResponse,
@@ -192,6 +193,23 @@ def get_group_stats(
     group = group_service.get_group_by_id(group_id)
     group_service.require_public_or_member(group, current_user)
     return group_service.get_group_stats(group_id)
+
+
+@router.get("/{group_id}/stats/albums", response_model=GroupAlbumHighlightsResponse)
+def get_group_album_highlights(
+    group_id: int,
+    current_user: User | None = Depends(get_current_user_optional),
+    group_service: GroupService = Depends(get_group_service),
+):
+    """Get the group's favorite, least favorite, and most controversial albums.
+
+    Same access rules as the group stats endpoint. Nominators are withheld on
+    albums the caller can still guess.
+    """
+    group = group_service.get_group_by_id(group_id)
+    group_service.require_public_or_member(group, current_user)
+    viewer_id = current_user.id if current_user else None
+    return group_service.get_album_highlights(group_id, viewer_id=viewer_id)
 
 
 # ==================== MEMBERSHIP ====================

@@ -18,6 +18,8 @@ import {
   YAxis,
 } from 'recharts'
 import ChartCarousel from '../profile/ChartCarousel'
+import CollapsibleSection from '../common/CollapsibleSection'
+import GroupAlbumHighlights from './GroupAlbumHighlights'
 import MemberList from './MemberList'
 import WeeklyRecap from './WeeklyRecap'
 import { useGroupStats, useGroupPendingInvitations, useRevokeInvitation } from '../../hooks/useGroups'
@@ -293,6 +295,12 @@ export default function GroupInfo({ group }: Props) {
 
       <Divider />
 
+      <CollapsibleSection title="Album Highlights" defaultOpen>
+        <GroupAlbumHighlights groupId={group.id} />
+      </CollapsibleSection>
+
+      <Divider />
+
       <div>
         <Title order={5} mb="sm">Charts</Title>
         <ChartCarousel
@@ -358,10 +366,16 @@ export default function GroupInfo({ group }: Props) {
 
       <Divider />
 
-      <div>
-        <Title order={5} mb="sm">Members</Title>
+      <CollapsibleSection
+        title="Members"
+        badge={
+          <Badge size="sm" variant="light" color="violet">
+            {stats?.member_count ?? group.member_count}
+          </Badge>
+        }
+      >
         <MemberList group={group} />
-      </div>
+      </CollapsibleSection>
 
       {canManage && pendingInvitations.length > 0 && (
         <>

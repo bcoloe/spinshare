@@ -243,6 +243,33 @@ class MemberGuessAccuracyItem(BaseModel):
     accuracy: float  # 0.0–1.0
 
 
+class GroupAlbumHighlight(BaseModel):
+    """A surfaced album with its member rating aggregate, for the group highlight lists."""
+
+    album_id: int
+    title: str
+    artist: str
+    cover_url: str | None = None
+    release_date: str | None = None
+    avg_rating: float
+    median_rating: float
+    review_count: int
+    rating_spread: float  # population standard deviation of member ratings
+    min_rating: float
+    max_rating: float
+    nominators: list[str]
+    # True while the viewer can still guess the nominator; nominators is then empty.
+    nominators_hidden: bool = False
+
+
+class GroupAlbumHighlightsResponse(BaseModel):
+    """Group-wide favorite, least favorite, and most divisive albums."""
+
+    favorites: list[GroupAlbumHighlight]
+    least_favorites: list[GroupAlbumHighlight]
+    controversial: list[GroupAlbumHighlight]
+
+
 class GroupStatsResponse(BaseModel):
     """Aggregate statistics for a group"""
 

@@ -269,6 +269,7 @@ UNPROFILED_GETS: dict[str, str] = {
     "/groups/{}/recaps/{}": _TODO,
     "/groups/{}/reviews": _TODO,
     "/groups/{}/stats": _TODO,
+    "/groups/{}/stats/albums": _TODO,
     "/groups/name/{}": _TODO,
     "/notifications/history": _TODO,
     "/stats/albums/{}/reviews": _TODO,

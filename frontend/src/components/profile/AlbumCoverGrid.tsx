@@ -1,8 +1,9 @@
-import { Fragment, useState } from 'react'
+import { Fragment, useState, type ReactNode } from 'react'
 import { ratingColorHex } from '../../utils/ratingColor'
 import { useNavigate } from 'react-router-dom'
 import { useMediaQuery } from '@mantine/hooks'
 import { Group, Image, Paper, SimpleGrid, Skeleton, Stack, Text } from '@mantine/core'
+import { NominatorLinks } from '../albums/Nominators'
 
 export interface AlbumCoverItem {
   album_id: number
@@ -11,12 +12,20 @@ export interface AlbumCoverItem {
   artist: string
   release_date: string | null
   rating: number
+  /** Shown as "Nominated by …" in the detail panel when present. */
+  nominators?: string[]
+  /** Nominators withheld until the viewer guesses; shows a placeholder instead. */
+  nominatorsHidden?: boolean
+  /** Extra context line in the detail panel (e.g. review count, spread). */
+  caption?: string
 }
 
 interface Props {
   items: AlbumCoverItem[]
   isLoading: boolean
   emptyMessage: string
+  /** Extra content rendered beneath the selected album's detail panel. */
+  renderDetailFooter?: (item: AlbumCoverItem) => ReactNode
 }
 
 
@@ -46,7 +55,17 @@ function AlbumCell({ item, selected, onClick }: AlbumCellProps) {
         outline: selected ? `2px solid ${ratingColorHex(item.rating)}` : 'none',
         outlineOffset: 2,
       }}
+      role="button"
+      tabIndex={0}
+      aria-label={`${item.title} by ${item.artist}`}
+      aria-pressed={selected}
       onClick={onClick}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          onClick()
+        }
+      }}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
     >
@@ -89,7 +108,12 @@ function AlbumCell({ item, selected, onClick }: AlbumCellProps) {
   )
 }
 
-function AlbumDetail({ item }: { item: AlbumCoverItem }) {
+interface AlbumDetailProps {
+  item: AlbumCoverItem
+  footer?: ReactNode
+}
+
+function AlbumDetail({ item, footer }: AlbumDetailProps) {
   const navigate = useNavigate()
 
   return (
@@ -118,6 +142,16 @@ function AlbumDetail({ item }: { item: AlbumCoverItem }) {
           </Text>
           <Text size="sm" c="dimmed">{item.artist}</Text>
           <Text size="xs" c="dimmed">{releaseYear(item.release_date)}</Text>
+          {item.caption && <Text size="xs" c="dimmed">{item.caption}</Text>}
+          {item.nominatorsHidden ? (
+            <Text size="xs" c="dimmed" fs="italic" mt={4}>
+              Nominator hidden until you make your guess
+            </Text>
+          ) : item.nominators && item.nominators.length > 0 && (
+            <Text size="xs" c="dimmed" mt={4}>
+              Nominated by <NominatorLinks usernames={item.nominators} />
+            </Text>
+          )}
         </Stack>
         <div style={{ marginLeft: 'auto' }}>
           <div
@@ -137,11 +171,12 @@ function AlbumDetail({ item }: { item: AlbumCoverItem }) {
           </div>
         </div>
       </Group>
+      {footer}
     </Paper>
   )
 }
 
-export default function AlbumCoverGrid({ items, isLoading, emptyMessage }: Props) {
+export default function AlbumCoverGrid({ items, isLoading, emptyMessage, renderDetailFooter }: Props) {
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null)
   // Mirror the responsive column counts of the grid below so the detail panel
   // can be inserted directly beneath the selected album's row.
@@ -189,7 +224,10 @@ export default function AlbumCoverGrid({ items, isLoading, emptyMessage }: Props
           </SimpleGrid>
 
           {selectedRow === rowIdx && selectedIndex !== null && (
-            <AlbumDetail item={items[selectedIndex]} />
+            <AlbumDetail
+              item={items[selectedIndex]}
+              footer={renderDetailFooter?.(items[selectedIndex])}
+            />
           )}
         </Fragment>
       ))}
