@@ -638,9 +638,11 @@ interface Props {
   isLoading: boolean
   allowGuessing?: boolean
   focusAlbumId?: number | null
+  /** Called when the review drawer closes, so a deep-linked focus can be dropped from the URL. */
+  onCloseReview?: () => void
 }
 
-export default function ReviewHistory({ groupId, albums, members, isLoading, allowGuessing = true, focusAlbumId }: Props) {
+export default function ReviewHistory({ groupId, albums, members, isLoading, allowGuessing = true, focusAlbumId, onCloseReview }: Props) {
   const { user } = useAuth()
   const { isUnseen, markSeen } = useUnseenReviews()
   const [pendingOpen, { toggle: togglePending }] = useDisclosure(true)
@@ -752,7 +754,13 @@ export default function ReviewHistory({ groupId, albums, members, isLoading, all
   const toggleInProgressExpand = (id: number) => setExpandedInProgressId((prev) => (prev === id ? null : id))
 
   useEffect(() => {
-    if (!focusAlbumId || scrolledToAlbumId.current === focusAlbumId || isLoading || reviewsLoading) return
+    // Forget the last focus once it's cleared, so following the same link
+    // again reopens the review.
+    if (!focusAlbumId) {
+      scrolledToAlbumId.current = null
+      return
+    }
+    if (scrolledToAlbumId.current === focusAlbumId || isLoading || reviewsLoading) return
     const targetGa = reviewed.find((ga) => ga.album_id === focusAlbumId)
     if (!targetGa) return
 
@@ -902,7 +910,10 @@ export default function ReviewHistory({ groupId, albums, members, isLoading, all
           </Stack>
           <Drawer
             opened={expandedReviewedId !== null}
-            onClose={() => setExpandedReviewedId(null)}
+            onClose={() => {
+              setExpandedReviewedId(null)
+              onCloseReview?.()
+            }}
             position="bottom"
             size="90%"
             title={(() => {

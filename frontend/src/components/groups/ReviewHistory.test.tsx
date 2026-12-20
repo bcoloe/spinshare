@@ -163,3 +163,30 @@ describe('ReviewHistory nominators', () => {
     expect(screen.getByText('Unguessed Album')).toBeInTheDocument()
   })
 })
+
+describe('ReviewHistory deep-linked focus', () => {
+  beforeEach(() => {
+    mockGetMyReviews.mockResolvedValue([review(GUESSED), review(UNGUESSED)])
+    mockGetMyGuesses.mockResolvedValue([guess(GUESSED)])
+  })
+
+  it('opens the focused album and reports when its drawer is closed', async () => {
+    const onCloseReview = vi.fn()
+    renderWithProviders(
+      <ReviewHistory
+        groupId={1}
+        albums={[GUESSED, UNGUESSED]}
+        members={MEMBERS}
+        isLoading={false}
+        focusAlbumId={GUESSED.album_id}
+        onCloseReview={onCloseReview}
+      />,
+    )
+    const drawer = await screen.findByRole('dialog')
+    expect(drawer).toHaveTextContent('View album page')
+    expect(onCloseReview).not.toHaveBeenCalled()
+
+    await userEvent.keyboard('{Escape}')
+    expect(onCloseReview).toHaveBeenCalledTimes(1)
+  })
+})
