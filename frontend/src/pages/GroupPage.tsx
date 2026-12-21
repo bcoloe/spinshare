@@ -2,7 +2,6 @@ import { useEffect } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
   ActionIcon,
-  Affix,
   Badge,
   Box,
   Button,
@@ -32,8 +31,9 @@ import ChatOverlay from '../components/chat/ChatOverlay'
 import PresenceBadge from '../components/chat/PresenceBadge'
 import RecapPopup from '../components/groups/RecapPopup'
 import PriorityPickButton from '../components/groups/PriorityPickButton'
+import FloatingActionStack, { EDGE_GAP } from '../components/layout/FloatingActionStack'
 import AlbumSearchModal from '../components/albums/AlbumSearchModal'
-import { useGroup, useGroupMembers, useJoinGroup } from '../hooks/useGroups'
+import { useGroup, useGroupMembers, useJoinGroup, useParticipation } from '../hooks/useGroups'
 import { useGroupHistory, useNominationCount } from '../hooks/useAlbums'
 import { useChatUnread } from '../hooks/useChat'
 import { useFavoriteGroup } from '../context/FavoriteGroupContext'
@@ -76,6 +76,11 @@ export default function GroupPage() {
     (isMember || canAnonymouslyView) && tab === 'history',
   )
   const { data: nominationCount } = useNominationCount(gid, isMember)
+  const priorityPickEnabled = isMember && !!group && !group.is_global && !group.settings?.dealer_mode
+  // Shares PriorityPickButton's query, so this costs no extra request.
+  const { data: participation } = useParticipation(gid, priorityPickEnabled)
+  const priorityPickReady =
+    participation?.threshold != null && participation.can_pick && !participation.pending_pick
   const joinGroup = useJoinGroup()
 
   // Chat open state lives in the URL so a mention notification can deep-link
@@ -348,26 +353,12 @@ export default function GroupPage() {
           mobile the overlay is a full-width sheet, so the stack stands down and
           the panel's own close button is the way back out. */}
       {isMember && !(chatOpen && isMobile) && (
-        <Affix position={{ bottom: 24, right: chatOpen ? 420 : 24 }}>
-          <Group gap="sm" align="center">
-            {group && !group.is_global && !group.settings?.dealer_mode && (
-              <PriorityPickButton groupId={gid} />
-            )}
-            <Tooltip label={canNominate ? 'Nominate an album' : nominateTooltip} position="top">
-              <ActionIcon
-                size="xl"
-                radius="xl"
-                variant={canNominate ? 'filled' : 'light'}
-                color="violet"
-                onClick={canNominate ? openNominate : undefined}
-                aria-label="Nominate album"
-                style={canNominate ? undefined : { cursor: 'not-allowed', opacity: 0.5 }}
-              >
-                <IconPlus size={22} />
-              </ActionIcon>
-            </Tooltip>
-
-            <Tooltip label={chatTooltip} position="top">
+        <FloatingActionStack
+          right={chatOpen ? 420 : EDGE_GAP}
+          // Chat stays in the corner regardless: it carries its own unread dot
+          // and is the action reached for most. Only the rest fold away.
+          pinned={
+            <Tooltip label={chatTooltip} position="left">
               {/* A plain dot, not a count: the only thing worth conveying is
                   whether there is anything new. An exact number invites reading
                   it as a to-do list, and it would be wrong the moment someone
@@ -394,8 +385,24 @@ export default function GroupPage() {
                 </ActionIcon>
               </Indicator>
             </Tooltip>
-          </Group>
-        </Affix>
+          }
+          attention={priorityPickReady}
+        >
+          {priorityPickEnabled && <PriorityPickButton groupId={gid} />}
+          <Tooltip label={canNominate ? 'Nominate an album' : nominateTooltip} position="left">
+            <ActionIcon
+              size="xl"
+              radius="xl"
+              variant={canNominate ? 'filled' : 'light'}
+              color="violet"
+              onClick={canNominate ? openNominate : undefined}
+              aria-label="Nominate album"
+              style={canNominate ? undefined : { cursor: 'not-allowed', opacity: 0.5 }}
+            >
+              <IconPlus size={22} />
+            </ActionIcon>
+          </Tooltip>
+        </FloatingActionStack>
       )}
 
       {isMember && (
