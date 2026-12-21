@@ -18,6 +18,9 @@ class GroupAlbum(Base):
     selected_date = Column(DateTime(timezone=True), nullable=True)
     added_at = Column(DateTime(timezone=True), server_default=func.now())
     is_chaos_selection = Column(Boolean, nullable=False, default=False, server_default="false")
+    # Set when the draw selected this album from a member's priority pick rather
+    # than at random. Not backfilled: earlier priority draws left no record.
+    is_priority_pick = Column(Boolean, nullable=False, default=False, server_default="false")
     avg_rating = Column(Float, nullable=True)
     review_count = Column(Integer, nullable=False, default=0, server_default="0")
 

@@ -27,6 +27,7 @@ export interface GroupAlbumResponse {
   nominator_user_ids: number[]
   avg_rating: number | null
   review_count: number
+  is_priority_pick: boolean  // drawn from a member's priority pick, not at random
 }
 
 export interface AlbumNominationCounts {

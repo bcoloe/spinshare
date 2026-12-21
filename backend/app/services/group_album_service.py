@@ -135,6 +135,9 @@ class GroupAlbumService:
             )
             for ga in claimed_nominations:
                 ga.selected_date = now
+                # Flag every row, not just the promoter's: history and today's spin
+                # report the album's earliest nomination, which may be someone else's.
+                ga.is_priority_pick = True
             self.db.flush()  # exclude them from the pending pool below
 
             # Report the canonical (earliest) row per album, matching both the random
