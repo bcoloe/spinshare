@@ -52,7 +52,7 @@ function ordinal(n: number): string {
   }
 }
 
-// Sized to sit beside the 44px floating action buttons: the ring's outer edge
+// Sized to sit with the 44px floating action buttons: the ring's outer edge
 // is a little larger so the fill reads, the centre button a little smaller.
 const RING_SIZE = 52
 const RING_THICKNESS = 4
@@ -201,13 +201,13 @@ export default function PriorityPickButton({ groupId }: Props) {
       <Popover
         opened={popoverOpened}
         onChange={setPopoverOpened}
-        position="top-end"
+        position="left-end"
         width={280}
         shadow="md"
         withArrow
       >
         <Popover.Target>
-          <Tooltip label={tooltip} position="top" disabled={popoverOpened}>
+          <Tooltip label={tooltip} position="left" disabled={popoverOpened}>
             <UnstyledButton
               aria-label={statusLabel}
               onClick={() => {
