@@ -43,6 +43,7 @@ import RichTextarea from '../common/RichTextarea'
 import { useCheckGuess, useGuessOptions, useUpdateReview } from '../../hooks/useDailySpin'
 import { useUnseenReviews } from '../../context/UnseenReviewsContext'
 import { ApiError } from '../../services/apiClient'
+import PriorityPickMark from '../albums/PriorityPickMark'
 import ArtistLink from '../albums/ArtistLink'
 import { NominatorLinks, NominatorSummary } from '../albums/Nominators'
 import GuessResult from '../spin/GuessResult'
@@ -298,17 +299,20 @@ function UnreviewedRow({ ga, groupId, members: _members, isExpanded, onToggle, a
           <CoverCell src={album.cover_url} />
         </Table.Td>
         <Table.Td>
-          <Text
-            size="sm"
-            fw={500}
-            lineClamp={1}
-            style={{ cursor: 'pointer' }}
-            onClick={(e) => { e.stopPropagation(); navigate(`/albums/${ga.album_id}`) }}
-            onMouseEnter={(e) => { e.currentTarget.style.textDecoration = 'underline' }}
-            onMouseLeave={(e) => { e.currentTarget.style.textDecoration = 'none' }}
-          >
-            {album.title}
-          </Text>
+          <Group gap={4} wrap="nowrap">
+            <Text
+              size="sm"
+              fw={500}
+              lineClamp={1}
+              style={{ cursor: 'pointer', minWidth: 0 }}
+              onClick={(e) => { e.stopPropagation(); navigate(`/albums/${ga.album_id}`) }}
+              onMouseEnter={(e) => { e.currentTarget.style.textDecoration = 'underline' }}
+              onMouseLeave={(e) => { e.currentTarget.style.textDecoration = 'none' }}
+            >
+              {album.title}
+            </Text>
+            {ga.is_priority_pick && <PriorityPickMark variant="icon" />}
+          </Group>
         </Table.Td>
         <Table.Td>
           <ArtistLink artist={album.artist} size="sm" lineClamp={1} />
@@ -596,7 +600,10 @@ function ReviewedCard({ ga, review, nominators, allowGuessing, guessResult, curr
       <Group gap="sm" wrap="nowrap">
         <CoverCell src={album.cover_url} />
         <Stack gap={2} style={{ flex: 1, minWidth: 0 }}>
-          <Text size="sm" fw={500} lineClamp={1}>{album.title}</Text>
+          <Group gap={4} wrap="nowrap">
+            <Text size="sm" fw={500} lineClamp={1} style={{ minWidth: 0 }}>{album.title}</Text>
+            {ga.is_priority_pick && <PriorityPickMark variant="icon" />}
+          </Group>
           <ArtistLink artist={album.artist} size="xs" lineClamp={1} />
           <Group gap={6}>
             {groupAvg !== null && (
@@ -927,7 +934,10 @@ export default function ReviewHistory({ groupId, albums, members, isLoading, all
                     : <div style={{ width: 52, height: 52, background: 'var(--mantine-color-dark-5)', borderRadius: 4, flexShrink: 0 }} />
                   }
                   <Stack gap={2} style={{ flex: 1, minWidth: 0 }}>
-                    <Text size="sm" fw={600} lineClamp={1}>{album.title}</Text>
+                    <Group gap={4} wrap="nowrap">
+                      <Text size="sm" fw={600} lineClamp={1} style={{ minWidth: 0 }}>{album.title}</Text>
+                      {ga.is_priority_pick && <PriorityPickMark variant="icon" />}
+                    </Group>
                     <ArtistLink artist={album.artist} size="xs" lineClamp={1} />
                     <Text size="xs" c="dimmed">{formatReleaseDate(album.release_date)}</Text>
                   </Stack>

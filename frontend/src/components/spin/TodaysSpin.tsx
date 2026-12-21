@@ -99,7 +99,7 @@ function SpinSlide({ groupAlbum, groupId, allowGuessing = true, showGroupCount =
   return (
     <Paper p="lg" radius="md" withBorder>
       <Stack gap="xl">
-        <AlbumCard album={groupAlbum.album} groupId={groupId} showGroupCount={showGroupCount} maskGroupCount={maskGroupCount} />
+        <AlbumCard album={groupAlbum.album} groupId={groupId} showGroupCount={showGroupCount} maskGroupCount={maskGroupCount} isPriorityPick={groupAlbum.is_priority_pick} />
         <Stack gap={4}>
           <AlbumServiceLinks album={groupAlbum.album} />
           <LinkRepairControl album={groupAlbum.album} />
@@ -150,7 +150,7 @@ function MultiAlbumSpin({ albums, groupId, allowGuessing = true, showGroupCount 
       </Tabs>
       <Paper p="lg" radius="md" withBorder>
         <Stack gap="xl">
-          <AlbumCard album={activeAlbum.album} groupId={groupId} showGroupCount={showGroupCount} maskGroupCount={maskGroupCount} />
+          <AlbumCard album={activeAlbum.album} groupId={groupId} showGroupCount={showGroupCount} maskGroupCount={maskGroupCount} isPriorityPick={activeAlbum.is_priority_pick} />
           <Stack gap={4}>
             <AlbumServiceLinks album={activeAlbum.album} />
             <LinkRepairControl album={activeAlbum.album} />

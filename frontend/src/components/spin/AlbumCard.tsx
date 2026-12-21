@@ -4,6 +4,7 @@ import { useAlbumNominationCounts } from '../../hooks/useAlbums'
 import type { AlbumResponse } from '../../types/album'
 import ArtistLink from '../albums/ArtistLink'
 import NominationBadge from '../albums/NominationBadge'
+import PriorityPickMark from '../albums/PriorityPickMark'
 
 interface Props {
   album: AlbumResponse
@@ -16,9 +17,11 @@ interface Props {
   // Mask the group figure as "??" (chaos-mode groups). Only relevant when
   // showGroupCount is true.
   maskGroupCount?: boolean
+  // Drawn from a member's priority pick rather than at random.
+  isPriorityPick?: boolean
 }
 
-export default function AlbumCard({ album, groupId, showGroupCount = false, maskGroupCount = false }: Props) {
+export default function AlbumCard({ album, groupId, showGroupCount = false, maskGroupCount = false, isPriorityPick = false }: Props) {
   const year = album.release_date ? album.release_date.slice(0, 4) : null
   const { data: counts } = useAlbumNominationCounts(
     album.id,
@@ -62,9 +65,12 @@ export default function AlbumCard({ album, groupId, showGroupCount = false, mask
             ))}
           </Group>
         )}
-        {total !== undefined && (
+        {(total !== undefined || isPriorityPick) && (
           <Group gap="xs">
-            <NominationBadge total={total} groupCount={groupCount} maskGroup={maskGroup} />
+            {total !== undefined && (
+              <NominationBadge total={total} groupCount={groupCount} maskGroup={maskGroup} />
+            )}
+            {isPriorityPick && <PriorityPickMark />}
           </Group>
         )}
       </Stack>

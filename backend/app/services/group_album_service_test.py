@@ -88,6 +88,7 @@ class TestSelectDailyAlbums:
         results = group_album_service.select_daily_albums(sample_group.id, n=1)
         assert len(results) == 1
         assert results[0].id == sample_group_album.id
+        assert results[0].is_priority_pick is False
 
     def test_select_idempotent_does_not_add_more(
         self, group_album_service, sample_group, sample_group_album, sample_user, db_session
@@ -1441,6 +1442,7 @@ class TestPrioritySelection:
 
         assert len(results) == 1
         assert results[0].album_id == promoted.album_id
+        assert results[0].is_priority_pick is True
         # The non-promoted album stays pending.
         db_session.refresh(other)
         assert other.selected_date is None
@@ -1468,6 +1470,10 @@ class TestPrioritySelection:
         assert len(results) == 2
         assert promoted.album_id in album_ids  # priority always drawn
         assert len(set(album_ids)) == 2  # promoted not double-selected
+        # Only the promoted album is flagged; the random fill is not.
+        assert {ga.album_id: ga.is_priority_pick for ga in results} == {
+            album_id: album_id == promoted.album_id for album_id in album_ids
+        }
 
     def test_priority_draw_retires_every_co_nomination(
         self, group_album_service, sample_group, sample_user, db_session, user_factory
@@ -1491,6 +1497,9 @@ class TestPrioritySelection:
         db_session.refresh(promoted)
         assert co_nomination.selected_date is not None
         assert promoted.selected_date is not None
+        # Flagged on every row, since responses report the earliest nomination.
+        assert co_nomination.is_priority_pick is True
+        assert promoted.is_priority_pick is True
 
     def test_two_members_promoting_one_album_fill_one_slot(
         self, group_album_service, sample_group, sample_user, db_session, user_factory
@@ -1541,6 +1550,7 @@ class TestPrioritySelection:
         results = group_album_service.select_daily_albums(sample_group.id, n=1)
         assert len(results) == 1
         assert results[0].id == sample_group_album.id
+        assert results[0].is_priority_pick is False
 
 
 # ==================== GROUP ACTIVITY (DASHBOARD BADGES) ====================

@@ -57,6 +57,7 @@ function nomination(
     nominator_user_ids: nominators,
     avg_rating: null,
     review_count: 0,
+    is_priority_pick: false,
   }
 }
 

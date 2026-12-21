@@ -78,6 +78,7 @@ function groupAlbum(id: number, title: string, nominators: number[]): GroupAlbum
     nominator_user_ids: nominators,
     avg_rating: 7,
     review_count: 1,
+    is_priority_pick: false,
   }
 }
 
@@ -161,6 +162,26 @@ describe('ReviewHistory nominators', () => {
     expect(await screen.findByText('sam')).toBeInTheDocument()
     await userEvent.type(screen.getByPlaceholderText(/nominator/), 'sam')
     expect(screen.getByText('Unguessed Album')).toBeInTheDocument()
+  })
+})
+
+describe('ReviewHistory priority picks', () => {
+  beforeEach(() => {
+    mockGetMyReviews.mockResolvedValue([review(GUESSED), review(UNGUESSED)])
+    mockGetMyGuesses.mockResolvedValue([guess(GUESSED)])
+  })
+
+  it('marks only albums drawn from a priority pick', async () => {
+    renderWithProviders(
+      <ReviewHistory
+        groupId={1}
+        albums={[{ ...GUESSED, is_priority_pick: true }, UNGUESSED]}
+        members={MEMBERS}
+        isLoading={false}
+      />,
+    )
+    await screen.findByText('Guessed Album')
+    expect(screen.getAllByRole('img', { name: 'Priority pick' })).toHaveLength(1)
   })
 })
 
