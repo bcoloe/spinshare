@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderWithProviders } from '../../test/renderWithProviders'
-import ParticipationMeter from './ParticipationMeter'
+import PriorityPickButton from './PriorityPickButton'
 import type { GroupAlbumResponse } from '../../types/album'
 import type { ParticipationResponse } from '../../types/group'
 
@@ -68,9 +68,12 @@ const ALBUMS = [
   nomination(3, 'Kid A', 'Radiohead'),
 ]
 
-function renderMeter(participation: Partial<ParticipationResponse> = {}) {
+function renderMeter(
+  participation: Partial<ParticipationResponse> = {},
+  albums: GroupAlbumResponse[] = ALBUMS,
+) {
   mockUseAuth.mockReturnValue({ user: { id: USER_ID }, isInitializing: false })
-  mockUseGroupAlbums.mockReturnValue({ data: ALBUMS })
+  mockUseGroupAlbums.mockReturnValue({ data: albums })
   mockUseParticipation.mockReturnValue({
     data: {
       threshold: 3,
@@ -82,10 +85,10 @@ function renderMeter(participation: Partial<ParticipationResponse> = {}) {
       ...participation,
     },
   })
-  return renderWithProviders(<ParticipationMeter groupId={1} />)
+  return renderWithProviders(<PriorityPickButton groupId={1} />)
 }
 
-describe('ParticipationMeter picker', () => {
+describe('PriorityPickButton picker', () => {
   beforeEach(() => {
     mockSetPriorityPick.mockReset()
     mockSetPriorityPick.mockResolvedValue(undefined)
@@ -160,7 +163,24 @@ describe('ParticipationMeter picker', () => {
     const queued = { ...nomination(2, 'Eat the Light', 'Lotus'), id: 99 }
     renderMeter({ can_pick: false, pending_pick: queued, queue_position: 1, queue_size: 1 })
 
-    await user.click(screen.getByRole('button', { name: /change/i }))
+    await user.click(screen.getByRole('button', { name: /priority pick: eat the light, next up/i }))
+    await user.click(await screen.findByRole('button', { name: /change/i }))
     expect(await screen.findByText('Current')).toBeInTheDocument()
+  })
+
+  it('explains how many reviews remain while the ring is filling', async () => {
+    const user = userEvent.setup()
+    renderMeter({ credits: 1, can_pick: false })
+
+    await user.click(screen.getByRole('button', { name: /priority pick: 1 of 3 reviews/i }))
+    expect(await screen.findByText(/publish 2 more reviews/i)).toBeInTheDocument()
+  })
+
+  it('does not open the picker when there is nothing to promote', async () => {
+    const user = userEvent.setup()
+    renderMeter({}, [])
+
+    await user.click(screen.getByRole('button', { name: /choose priority album/i }))
+    expect(screen.queryByLabelText('Filter nominations')).not.toBeInTheDocument()
   })
 })

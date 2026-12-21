@@ -20,6 +20,29 @@
 }
 
 /*
+ * Priority pick: a soft pulse on the centre button once the ring is full, so a
+ * ready pick catches the eye from the corner of the page.
+ */
+@keyframes priority-pick-glow {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(247, 103, 7, 0.55);
+  }
+  50% {
+    box-shadow: 0 0 0 6px rgba(247, 103, 7, 0);
+  }
+}
+
+.priority-pick-ready {
+  animation: priority-pick-glow 2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .priority-pick-ready {
+    animation: none;
+  }
+}
+
+/*
  * Chat message actions (react / edit / delete) stay out of the way until the
  * reader points at, focuses, or taps a message. `data-active` is set by a tap,
  * which is the only way to reveal them on a touch screen.
