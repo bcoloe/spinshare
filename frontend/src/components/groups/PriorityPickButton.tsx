@@ -1,16 +1,20 @@
 import { useMemo, useState } from 'react'
 import {
+  Avatar,
   Badge,
   Button,
   Card,
+  Center,
   Group,
   Image,
   Modal,
-  Progress,
+  Popover,
+  RingProgress,
   ScrollArea,
   Stack,
   Text,
   TextInput,
+  ThemeIcon,
   Tooltip,
   UnstyledButton,
 } from '@mantine/core'
@@ -48,16 +52,22 @@ function ordinal(n: number): string {
   }
 }
 
-/**
- * Bottom-of-group-page participation meter. Fills as the member publishes
- * reviews; once full they may promote one of their pending nominations to the
- * front of the daily draw. A promoted pick is shown as "Next up" and stays
- * locked until the next draw renders it.
- */
+// Sized to sit beside the 44px floating action buttons: the ring's outer edge
+// is a little larger so the fill reads, the centre button a little smaller.
+const RING_SIZE = 52
+const RING_THICKNESS = 4
+const RING_INNER = RING_SIZE - RING_THICKNESS * 2 - 4
+
 const compareText = (a: string, b: string) =>
   a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true })
 
-export default function ParticipationMeter({ groupId }: Props) {
+/**
+ * Floating priority-pick control. The ring fills as the member publishes
+ * reviews; once full, the button in its centre opens a picker to promote one of
+ * their pending nominations to the front of the daily draw. A queued pick shows
+ * its cover in the centre and stays changeable until the next draw renders it.
+ */
+export default function PriorityPickButton({ groupId }: Props) {
   const { user } = useAuth()
   const { data: participation } = useParticipation(groupId)
   const { data: allAlbums = [] } = useGroupAlbums(groupId)
@@ -65,6 +75,7 @@ export default function ParticipationMeter({ groupId }: Props) {
   const clearPriorityPick = useClearPriorityPick(groupId)
   const [opened, { open, close }] = useDisclosure(false)
   const [query, setQuery] = useState('')
+  const [popoverOpened, setPopoverOpened] = useState(false)
 
   const openPicker = () => {
     setQuery('')
@@ -124,6 +135,7 @@ export default function ParticipationMeter({ groupId }: Props) {
   const handleCancel = async () => {
     try {
       await clearPriorityPick.mutateAsync()
+      setPopoverOpened(false)
       notifications.show({ color: 'gray', message: 'Priority pick cancelled' })
     } catch (err) {
       const message = err instanceof ApiError ? err.message : 'Could not cancel priority pick'
@@ -131,35 +143,101 @@ export default function ParticipationMeter({ groupId }: Props) {
     }
   }
 
+  const remaining = threshold - credits
+  const statusLabel = pending_pick
+    ? `Priority pick: ${pending_pick.album.title}, ${isNext ? 'next up' : `${ordinal(queue_position ?? 0)} in queue`}`
+    : can_pick
+      ? 'Choose priority album'
+      : `Priority pick: ${credits} of ${threshold} reviews`
+
+  // The ring is the meter; the button in its centre is the action. Ready state
+  // opens the picker straight away; the other two states explain themselves in
+  // a popover, since a tooltip never shows on a touch screen.
+  const center = pending_pick ? (
+    <Avatar
+      src={pending_pick.album.cover_url}
+      alt={pending_pick.album.title}
+      size={RING_INNER}
+      radius="xl"
+      color="yellow"
+    >
+      <IconBolt size={20} />
+    </Avatar>
+  ) : (
+    <ThemeIcon
+      size={RING_INNER}
+      radius="xl"
+      variant={can_pick ? 'filled' : 'default'}
+      color="orange.7"
+      className={can_pick ? 'priority-pick-ready' : undefined}
+    >
+      <IconBolt size={20} style={can_pick ? undefined : { opacity: 0.5 }} />
+    </ThemeIcon>
+  )
+
+  const ring = (
+    <RingProgress
+      size={RING_SIZE}
+      thickness={RING_THICKNESS}
+      roundCaps
+      rootColor="dark.4"
+      sections={[{ value: pct, color: 'yellow.6' }]}
+      label={<Center>{center}</Center>}
+    />
+  )
+
+  const tooltip = pending_pick
+    ? isNext
+      ? 'Your priority pick is next up'
+      : `Your priority pick is ${ordinal(queue_position ?? 0)} in queue`
+    : can_pick
+      ? myPending.length === 0
+        ? 'Priority pick ready — nominate an album first'
+        : 'Priority pick ready — send a nomination to the front of the line'
+      : `Priority pick: ${credits} / ${threshold} reviews`
+
   return (
-    <Card withBorder radius="md" padding="md">
-      <Stack gap="xs">
-        <Group justify="space-between" align="center">
-          <Group gap={6}>
-            <IconBolt size={18} />
-            <Text fw={600} size="sm">
-              Priority pick
-            </Text>
-          </Group>
-          <Text size="sm" c="dimmed">
-            {credits} / {threshold} reviews
-          </Text>
-        </Group>
-
-        <Progress value={pct} radius="xl" size="lg" color="yellow.6" />
-
-        {pending_pick ? (
-          <Stack gap={6} mt={4}>
-            <Group justify="space-between" align="center">
-              <Group gap="sm">
+    <>
+      <Popover
+        opened={popoverOpened}
+        onChange={setPopoverOpened}
+        position="top-end"
+        width={280}
+        shadow="md"
+        withArrow
+      >
+        <Popover.Target>
+          <Tooltip label={tooltip} position="top" disabled={popoverOpened}>
+            <UnstyledButton
+              aria-label={statusLabel}
+              onClick={() => {
+                if (can_pick && !pending_pick) {
+                  if (myPending.length > 0) openPicker()
+                  return
+                }
+                setPopoverOpened((o) => !o)
+              }}
+              style={{
+                borderRadius: '50%',
+                cursor: can_pick && !pending_pick && myPending.length === 0 ? 'not-allowed' : 'pointer',
+              }}
+            >
+              {ring}
+            </UnstyledButton>
+          </Tooltip>
+        </Popover.Target>
+        <Popover.Dropdown>
+          {pending_pick ? (
+            <Stack gap="xs">
+              <Group gap="sm" wrap="nowrap">
                 <Image
                   src={pending_pick.album.cover_url}
-                  w={36}
-                  h={36}
+                  w={40}
+                  h={40}
                   radius="sm"
                   alt={pending_pick.album.title}
                 />
-                <div>
+                <div style={{ minWidth: 0 }}>
                   <Text size="sm" fw={500} lineClamp={1}>
                     {pending_pick.album.title}
                   </Text>
@@ -168,15 +246,7 @@ export default function ParticipationMeter({ groupId }: Props) {
                   </Text>
                 </div>
               </Group>
-              <Tooltip
-                multiline
-                w={220}
-                label={
-                  isNext
-                    ? 'First in line — drawn on the next spin. Change or cancel until then.'
-                    : `${ordinal(queue_position ?? 0)} of ${queue_size} in the priority queue. Picks are drawn in order; changing your album keeps your place.`
-                }
-              >
+              <Group gap={6}>
                 <Badge
                   color={isNext ? 'yellow' : 'gray'}
                   variant="light"
@@ -184,50 +254,56 @@ export default function ParticipationMeter({ groupId }: Props) {
                 >
                   {isNext ? 'Next up' : `${ordinal(queue_position ?? 0)} in queue`}
                 </Badge>
-              </Tooltip>
-            </Group>
-            <Group gap="xs">
-              <Button
-                size="compact-xs"
-                variant="default"
-                onClick={openPicker}
-                disabled={myPending.length <= 1 || clearPriorityPick.isPending}
-              >
-                Change
-              </Button>
-              <Button
-                size="compact-xs"
-                variant="subtle"
-                color="red"
-                onClick={handleCancel}
-                loading={clearPriorityPick.isPending}
-              >
-                Cancel
-              </Button>
-            </Group>
-          </Stack>
-        ) : can_pick ? (
-          <Tooltip
-            label={myPending.length === 0 ? 'Nominate an album first' : 'Send a nomination to the front of the line'}
-          >
-            <Button
-              size="xs"
-              variant="filled"
-              color="orange.7"
-              mt={4}
-              onClick={openPicker}
-              disabled={myPending.length === 0}
-            >
-              Choose priority album
-            </Button>
-          </Tooltip>
-        ) : (
-          <Text size="xs" c="dimmed">
-            Publish {threshold - credits} more review{threshold - credits === 1 ? '' : 's'} to unlock a
-            priority pick.
-          </Text>
-        )}
-      </Stack>
+              </Group>
+              <Text size="xs" c="dimmed">
+                {isNext
+                  ? 'First in line — drawn on the next spin. Change or cancel until then.'
+                  : `${ordinal(queue_position ?? 0)} of ${queue_size} in the priority queue. Picks are drawn in order; changing your album keeps your place.`}
+              </Text>
+              <Group gap="xs">
+                <Button
+                  size="compact-xs"
+                  variant="default"
+                  onClick={() => {
+                    setPopoverOpened(false)
+                    openPicker()
+                  }}
+                  disabled={myPending.length <= 1 || clearPriorityPick.isPending}
+                >
+                  Change
+                </Button>
+                <Button
+                  size="compact-xs"
+                  variant="subtle"
+                  color="red"
+                  onClick={handleCancel}
+                  loading={clearPriorityPick.isPending}
+                >
+                  Cancel
+                </Button>
+              </Group>
+            </Stack>
+          ) : (
+            <Stack gap={6}>
+              <Group justify="space-between">
+                <Group gap={6}>
+                  <IconBolt size={16} />
+                  <Text fw={600} size="sm">
+                    Priority pick
+                  </Text>
+                </Group>
+                <Text size="sm" c="dimmed">
+                  {credits} / {threshold} reviews
+                </Text>
+              </Group>
+              <Text size="xs" c="dimmed">
+                Publish {remaining} more review{remaining === 1 ? '' : 's'} to send one of your
+                nominations to the front of the daily draw.
+              </Text>
+            </Stack>
+          )}
+        </Popover.Dropdown>
+      </Popover>
 
       <Modal opened={opened} onClose={close} title="Promote a nomination" centered>
         <Text size="sm" c="dimmed" mb="sm">
@@ -285,6 +361,6 @@ export default function ParticipationMeter({ groupId }: Props) {
           </Stack>
         </ScrollArea.Autosize>
       </Modal>
-    </Card>
+    </>
   )
 }

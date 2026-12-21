@@ -31,7 +31,7 @@ import MyNominations from '../components/groups/MyNominations'
 import ChatOverlay from '../components/chat/ChatOverlay'
 import PresenceBadge from '../components/chat/PresenceBadge'
 import RecapPopup from '../components/groups/RecapPopup'
-import ParticipationMeter from '../components/groups/ParticipationMeter'
+import PriorityPickButton from '../components/groups/PriorityPickButton'
 import AlbumSearchModal from '../components/albums/AlbumSearchModal'
 import { useGroup, useGroupMembers, useJoinGroup } from '../hooks/useGroups'
 import { useGroupHistory, useNominationCount } from '../hooks/useAlbums'
@@ -325,10 +325,6 @@ export default function GroupPage() {
             {tab === 'nominations' && user && <MyNominations groupId={gid} />}
           </>
         )}
-
-        {isMember && group && !group.is_global && !group.settings?.dealer_mode && (
-          <ParticipationMeter groupId={gid} />
-        )}
       </Stack>
 
       {group && isMember && (
@@ -353,7 +349,10 @@ export default function GroupPage() {
           the panel's own close button is the way back out. */}
       {isMember && !(chatOpen && isMobile) && (
         <Affix position={{ bottom: 24, right: chatOpen ? 420 : 24 }}>
-          <Group gap="sm">
+          <Group gap="sm" align="center">
+            {group && !group.is_global && !group.settings?.dealer_mode && (
+              <PriorityPickButton groupId={gid} />
+            )}
             <Tooltip label={canNominate ? 'Nominate an album' : nominateTooltip} position="top">
               <ActionIcon
                 size="xl"
