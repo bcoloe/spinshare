@@ -665,6 +665,8 @@ export default function ReviewHistory({ groupId, albums, members, isLoading, all
   const [expandedId, setExpandedId] = useState<number | null>(null)
   const [expandedInProgressId, setExpandedInProgressId] = useState<number | null>(null)
   const [expandedReviewedId, setExpandedReviewedId] = useState<number | null>(null)
+  // While a link-repair modal is open over the drawer, Escape belongs to it.
+  const [linkRepairOpen, setLinkRepairOpen] = useState(false)
   const scrolledToAlbumId = useRef<number | null>(null)
 
   const [unreviewedField, setUnreviewedField] = useState<SortField>('date')
@@ -925,6 +927,7 @@ export default function ReviewHistory({ groupId, albums, members, isLoading, all
           </Stack>
           <Drawer
             opened={expandedReviewedId !== null}
+            closeOnEscape={!linkRepairOpen}
             onClose={() => {
               setExpandedReviewedId(null)
               onCloseReview?.()
@@ -964,7 +967,7 @@ export default function ReviewHistory({ groupId, albums, members, isLoading, all
                 <Stack gap="md">
                   <Stack gap={4}>
                     <AlbumServiceLinks album={ga.album} />
-                    <LinkRepairControl album={ga.album} />
+                    <LinkRepairControl album={ga.album} onOpenChange={setLinkRepairOpen} />
                   </Stack>
                   <Button
                     component={Link}

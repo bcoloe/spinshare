@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { screen, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderWithProviders } from '../../test/renderWithProviders'
 import ReviewHistory from './ReviewHistory'
@@ -248,6 +248,29 @@ describe('ReviewHistory service links', () => {
       'https://en.wikipedia.org/wiki/Guessed',
     )
     expect(within(drawer).getByRole('button', { name: 'Report link issue' })).toBeInTheDocument()
+  })
+
+  it('keeps the drawer open when Escape closes the link report modal', async () => {
+    mockGetMyReviews.mockResolvedValue([review(LINKED)])
+    const onCloseReview = vi.fn()
+    renderWithProviders(
+      <ReviewHistory
+        groupId={1}
+        albums={[LINKED]}
+        members={MEMBERS}
+        isLoading={false}
+        focusAlbumId={LINKED.album_id}
+        onCloseReview={onCloseReview}
+      />,
+    )
+    const drawer = await screen.findByRole('dialog')
+    await userEvent.click(within(drawer).getByRole('button', { name: 'Report link issue' }))
+    expect(await screen.findByText('Report a bad link')).toBeInTheDocument()
+
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByText('Report a bad link')).not.toBeInTheDocument())
+    expect(onCloseReview).not.toHaveBeenCalled()
+    expect(screen.getByRole('dialog')).toHaveTextContent('View album page')
   })
 
   it('shows the album’s service links when an unreviewed row is expanded', async () => {
