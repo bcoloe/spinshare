@@ -288,3 +288,66 @@ describe('ReviewHistory service links', () => {
     expect(screen.getByRole('button', { name: 'Report link issue' })).toBeInTheDocument()
   })
 })
+
+describe('ReviewHistory genres', () => {
+  const ROCK = { ...GUESSED, album: { ...GUESSED.album, genres: ['rock', 'indie', 'pop', 'shoegaze'] } }
+  const JAZZ = { ...UNGUESSED, album: { ...UNGUESSED.album, genres: ['jazz'] } }
+
+  beforeEach(() => {
+    mockGetMyReviews.mockResolvedValue([review(GUESSED), review(UNGUESSED)])
+    mockGetMyGuesses.mockResolvedValue([guess(GUESSED)])
+  })
+
+  function renderGenres(albums: GroupAlbumResponse[]) {
+    return renderWithProviders(
+      <ReviewHistory groupId={1} albums={albums} members={MEMBERS} isLoading={false} />,
+    )
+  }
+
+  it('shows a few genres on each card and summarises the rest', async () => {
+    renderGenres([ROCK, JAZZ])
+    await screen.findByText('Guessed Album')
+    // The genre filter's options may also be in the DOM, so match only badges
+    const badge = { selector: '.mantine-Badge-label' }
+    expect(screen.getByText('rock', badge)).toBeInTheDocument()
+    expect(screen.getByText('pop', badge)).toBeInTheDocument()
+    expect(screen.getByText('jazz', badge)).toBeInTheDocument()
+    expect(screen.queryByText('shoegaze', badge)).not.toBeInTheDocument()
+    expect(screen.getByText('+1')).toBeInTheDocument()
+  })
+
+  it('offers only genres present in the history, sorted', async () => {
+    renderGenres([ROCK, JAZZ])
+    await userEvent.click(await screen.findByRole('textbox', { name: 'Filter by genre' }))
+    const options = (await screen.findAllByRole('option')).map((o) => o.textContent)
+    expect(options).toEqual(['indie', 'jazz', 'pop', 'rock', 'shoegaze'])
+  })
+
+  it('filters reviewed albums to the selected genres', async () => {
+    renderGenres([ROCK, JAZZ])
+    await userEvent.click(await screen.findByRole('textbox', { name: 'Filter by genre' }))
+    await userEvent.click(await screen.findByRole('option', { name: 'jazz' }))
+    expect(screen.getByText('Unguessed Album')).toBeInTheDocument()
+    expect(screen.queryByText('Guessed Album')).not.toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('textbox', { name: 'Filter by genre' }))
+    await userEvent.click(await screen.findByRole('option', { name: 'shoegaze' }))
+    expect(screen.getByText('Guessed Album')).toBeInTheDocument()
+    expect(screen.getByText('Unguessed Album')).toBeInTheDocument()
+  })
+
+  it('combines the genre filter with the text filter', async () => {
+    renderGenres([ROCK, JAZZ])
+    await userEvent.click(await screen.findByRole('textbox', { name: 'Filter by genre' }))
+    await userEvent.click(await screen.findByRole('option', { name: 'rock' }))
+    await userEvent.type(screen.getByPlaceholderText(/nominator/), 'Unguessed')
+    expect(screen.queryByText('Guessed Album')).not.toBeInTheDocument()
+    expect(screen.queryByText('Unguessed Album')).not.toBeInTheDocument()
+  })
+
+  it('hides the genre filter when no reviewed album has genres', async () => {
+    renderGenres([GUESSED, UNGUESSED])
+    await screen.findByText('Guessed Album')
+    expect(screen.queryByRole('textbox', { name: 'Filter by genre' })).not.toBeInTheDocument()
+  })
+})

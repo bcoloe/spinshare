@@ -11,6 +11,7 @@ import {
   Drawer,
   Group,
   Image,
+  MultiSelect,
   Paper,
   Select,
   Skeleton,
@@ -60,6 +61,9 @@ import { canGuessAlbum, nominatorUsernames } from '../../utils/nominators'
 type SortField = 'title' | 'artist' | 'date' | 'release' | 'nominator'
 type ReviewedSortField = SortField | 'rating' | 'avg_rating'
 type SortDir = 'asc' | 'desc'
+
+// Genre badges shown per reviewed card; the rest are summarised as "+N"
+const MAX_CARD_GENRES = 3
 
 // ==================== HELPERS ====================
 
@@ -621,6 +625,20 @@ function ReviewedCard({ ga, review, nominators, allowGuessing, guessResult, curr
             )}
             <Text size="xs" c="dimmed">{formatDate(spunDate(ga))}</Text>
           </Group>
+          {album.genres.length > 0 && (
+            <Group gap={4} wrap="nowrap" style={{ overflow: 'hidden' }}>
+              {album.genres.slice(0, MAX_CARD_GENRES).map((g) => (
+                <Badge key={g} size="xs" variant="light" color="violet" style={{ flexShrink: 0 }}>
+                  {g}
+                </Badge>
+              ))}
+              {album.genres.length > MAX_CARD_GENRES && (
+                <Tooltip label={album.genres.slice(MAX_CARD_GENRES).join(', ')} withArrow>
+                  <Text size="xs" c="dimmed">+{album.genres.length - MAX_CARD_GENRES}</Text>
+                </Tooltip>
+              )}
+            </Group>
+          )}
         </Stack>
         <Stack gap={2} align="flex-end" style={{ flexShrink: 0 }}>
           <Text fw={700} size="md" c={ratingColor(review.rating)}>{review.rating}</Text>
@@ -674,6 +692,7 @@ export default function ReviewHistory({ groupId, albums, members, isLoading, all
   const [reviewedField, setReviewedField] = useState<ReviewedSortField>('date')
   const [reviewedDir, setReviewedDir] = useState<SortDir>('desc')
   const [reviewedFilter, setReviewedFilter] = useState('')
+  const [genreFilter, setGenreFilter] = useState<string[]>([])
 
   const toggleUnreviewedSort = (f: SortField) => {
     if (unreviewedField === f) setUnreviewedDir((d) => (d === 'asc' ? 'desc' : 'asc'))
@@ -745,16 +764,25 @@ export default function ReviewHistory({ groupId, albums, members, isLoading, all
     () => sortAlbums(inProgress, unreviewedField, unreviewedDir),
     [inProgress, unreviewedField, unreviewedDir],
   )
+  // Only genres present in the member's reviewed albums are offered, so the
+  // filter can never select a genre that matches nothing.
+  const genreOptions = useMemo(
+    () => [...new Set(reviewed.flatMap((ga) => ga.album.genres))].sort((a, b) => a.localeCompare(b)),
+    [reviewed],
+  )
+
   const filteredReviewed = useMemo(() => {
     const q = reviewedFilter.toLowerCase()
-    if (!q) return reviewed
+    const genres = new Set(genreFilter)
     return reviewed.filter(
       (ga) =>
-        ga.album.title.toLowerCase().includes(q) ||
-        ga.album.artist.toLowerCase().includes(q) ||
-        (revealedNominators.get(ga.id) ?? []).some((u) => u.toLowerCase().includes(q)),
+        (genres.size === 0 || ga.album.genres.some((g) => genres.has(g))) &&
+        (!q ||
+          ga.album.title.toLowerCase().includes(q) ||
+          ga.album.artist.toLowerCase().includes(q) ||
+          (revealedNominators.get(ga.id) ?? []).some((u) => u.toLowerCase().includes(q))),
     )
-  }, [reviewed, reviewedFilter, revealedNominators])
+  }, [reviewed, reviewedFilter, genreFilter, revealedNominators])
 
   const sortedReviewed = useMemo(
     () => sortReviewedAlbums(
@@ -907,6 +935,19 @@ export default function ReviewHistory({ groupId, albums, members, isLoading, all
               {reviewedDir === 'asc' ? <IconChevronUp size={16} /> : <IconChevronDown size={16} />}
             </ActionIcon>
           </Group>
+          {genreOptions.length > 0 && (
+            <MultiSelect
+              size="xs"
+              placeholder={genreFilter.length ? undefined : 'Filter by genre...'}
+              aria-label="Filter by genre"
+              data={genreOptions}
+              value={genreFilter}
+              onChange={setGenreFilter}
+              searchable
+              clearable
+              nothingFoundMessage="No matching genres"
+            />
+          )}
           <Stack gap="xs">
             {sortedReviewed.map((ga) => (
               <ReviewedCard
