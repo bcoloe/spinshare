@@ -45,6 +45,7 @@ import { useUnseenReviews } from '../../context/UnseenReviewsContext'
 import { ApiError } from '../../services/apiClient'
 import PriorityPickMark from '../albums/PriorityPickMark'
 import AlbumServiceLinks from '../albums/AlbumServiceLinks'
+import LinkRepairControl from '../albums/LinkRepairControl'
 import ArtistLink from '../albums/ArtistLink'
 import { NominatorLinks, NominatorSummary } from '../albums/Nominators'
 import GuessResult from '../spin/GuessResult'
@@ -348,7 +349,10 @@ function UnreviewedRow({ ga, groupId, members: _members, isExpanded, onToggle, a
             style={{ background: 'var(--mantine-color-dark-7)', padding: '16px 20px' }}
           >
             <Stack gap="md">
-              <AlbumServiceLinks album={album} />
+              <Stack gap={4}>
+                <AlbumServiceLinks album={album} />
+                <LinkRepairControl album={album} />
+              </Stack>
               <ReviewAndGuessForm
                 albumId={album.id}
                 groupId={groupId}
@@ -958,7 +962,10 @@ export default function ReviewHistory({ groupId, albums, members, isLoading, all
               if (!ga || !review) return null
               return (
                 <Stack gap="md">
-                  <AlbumServiceLinks album={ga.album} />
+                  <Stack gap={4}>
+                    <AlbumServiceLinks album={ga.album} />
+                    <LinkRepairControl album={ga.album} />
+                  </Stack>
                   <Button
                     component={Link}
                     to={`/albums/${ga.album_id}`}

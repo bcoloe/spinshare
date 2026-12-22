@@ -247,6 +247,7 @@ describe('ReviewHistory service links', () => {
       'href',
       'https://en.wikipedia.org/wiki/Guessed',
     )
+    expect(within(drawer).getByRole('button', { name: 'Report link issue' })).toBeInTheDocument()
   })
 
   it('shows the album’s service links when an unreviewed row is expanded', async () => {
@@ -261,5 +262,6 @@ describe('ReviewHistory service links', () => {
       'href',
       'https://music.apple.com/album/123',
     )
+    expect(screen.getByRole('button', { name: 'Report link issue' })).toBeInTheDocument()
   })
 })
