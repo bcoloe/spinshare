@@ -44,6 +44,8 @@ import { useCheckGuess, useGuessOptions, useUpdateReview } from '../../hooks/use
 import { useUnseenReviews } from '../../context/UnseenReviewsContext'
 import { ApiError } from '../../services/apiClient'
 import PriorityPickMark from '../albums/PriorityPickMark'
+import AlbumServiceLinks from '../albums/AlbumServiceLinks'
+import LinkRepairControl from '../albums/LinkRepairControl'
 import ArtistLink from '../albums/ArtistLink'
 import { NominatorLinks, NominatorSummary } from '../albums/Nominators'
 import GuessResult from '../spin/GuessResult'
@@ -346,13 +348,19 @@ function UnreviewedRow({ ga, groupId, members: _members, isExpanded, onToggle, a
             colSpan={6}
             style={{ background: 'var(--mantine-color-dark-7)', padding: '16px 20px' }}
           >
-            <ReviewAndGuessForm
-              albumId={album.id}
-              groupId={groupId}
-              groupAlbumId={ga.id}
-              addedBy={ga.added_by}
-              allowGuessing={allowGuessing}
-            />
+            <Stack gap="md">
+              <Stack gap={4}>
+                <AlbumServiceLinks album={album} />
+                <LinkRepairControl album={album} />
+              </Stack>
+              <ReviewAndGuessForm
+                albumId={album.id}
+                groupId={groupId}
+                groupAlbumId={ga.id}
+                addedBy={ga.added_by}
+                allowGuessing={allowGuessing}
+              />
+            </Stack>
           </Table.Td>
         </Table.Tr>
       )}
@@ -657,6 +665,8 @@ export default function ReviewHistory({ groupId, albums, members, isLoading, all
   const [expandedId, setExpandedId] = useState<number | null>(null)
   const [expandedInProgressId, setExpandedInProgressId] = useState<number | null>(null)
   const [expandedReviewedId, setExpandedReviewedId] = useState<number | null>(null)
+  // While a link-repair modal is open over the drawer, Escape belongs to it.
+  const [linkRepairOpen, setLinkRepairOpen] = useState(false)
   const scrolledToAlbumId = useRef<number | null>(null)
 
   const [unreviewedField, setUnreviewedField] = useState<SortField>('date')
@@ -917,6 +927,7 @@ export default function ReviewHistory({ groupId, albums, members, isLoading, all
           </Stack>
           <Drawer
             opened={expandedReviewedId !== null}
+            closeOnEscape={!linkRepairOpen}
             onClose={() => {
               setExpandedReviewedId(null)
               onCloseReview?.()
@@ -954,6 +965,10 @@ export default function ReviewHistory({ groupId, albums, members, isLoading, all
               if (!ga || !review) return null
               return (
                 <Stack gap="md">
+                  <Stack gap={4}>
+                    <AlbumServiceLinks album={ga.album} />
+                    <LinkRepairControl album={ga.album} onOpenChange={setLinkRepairOpen} />
+                  </Stack>
                   <Button
                     component={Link}
                     to={`/albums/${ga.album_id}`}
