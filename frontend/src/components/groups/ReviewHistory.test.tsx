@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { screen } from '@testing-library/react'
+import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderWithProviders } from '../../test/renderWithProviders'
 import ReviewHistory from './ReviewHistory'
@@ -30,6 +30,11 @@ vi.mock('../../services/albumService', () => ({
     getMyGuessesForGroup: () => mockGetMyGuesses(),
     getAllReviews: () => Promise.resolve([]),
   },
+}))
+
+// The inline review form has its own suite; a stub keeps these tests on the row.
+vi.mock('../spin/ReviewAndGuessForm', () => ({
+  default: () => <div>Review form</div>,
 }))
 
 vi.mock('../../services/statsService', () => ({
@@ -209,5 +214,52 @@ describe('ReviewHistory deep-linked focus', () => {
 
     await userEvent.keyboard('{Escape}')
     expect(onCloseReview).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('ReviewHistory service links', () => {
+  const LINKED = {
+    ...GUESSED,
+    album: { ...GUESSED.album, apple_music_album_id: '123', wikipedia_url: 'https://en.wikipedia.org/wiki/Guessed' },
+  }
+
+  beforeEach(() => {
+    mockGetMyGuesses.mockResolvedValue([])
+  })
+
+  it('shows the album’s service links in the review drawer', async () => {
+    mockGetMyReviews.mockResolvedValue([review(LINKED)])
+    renderWithProviders(
+      <ReviewHistory
+        groupId={1}
+        albums={[LINKED]}
+        members={MEMBERS}
+        isLoading={false}
+        focusAlbumId={LINKED.album_id}
+      />,
+    )
+    const drawer = await screen.findByRole('dialog')
+    expect(within(drawer).getByRole('link', { name: 'Apple Music' })).toHaveAttribute(
+      'href',
+      'https://music.apple.com/album/123',
+    )
+    expect(within(drawer).getByRole('link', { name: 'Wikipedia' })).toHaveAttribute(
+      'href',
+      'https://en.wikipedia.org/wiki/Guessed',
+    )
+  })
+
+  it('shows the album’s service links when an unreviewed row is expanded', async () => {
+    mockGetMyReviews.mockResolvedValue([])
+    renderWithProviders(
+      <ReviewHistory groupId={1} albums={[LINKED]} members={MEMBERS} isLoading={false} />,
+    )
+    expect(screen.queryByRole('link', { name: 'Apple Music' })).not.toBeInTheDocument()
+    await userEvent.click(await screen.findByText('Review Now'))
+    expect(screen.getByText('Review form')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Apple Music' })).toHaveAttribute(
+      'href',
+      'https://music.apple.com/album/123',
+    )
   })
 })
