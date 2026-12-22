@@ -628,13 +628,13 @@ function ReviewedCard({ ga, review, nominators, allowGuessing, guessResult, curr
           {album.genres.length > 0 && (
             <Group gap={4} wrap="nowrap" style={{ overflow: 'hidden' }}>
               {album.genres.slice(0, MAX_CARD_GENRES).map((g) => (
-                <Badge key={g} size="xs" variant="light" color="violet" style={{ flexShrink: 0 }}>
+                <Badge key={g} size="xs" variant="light" color="violet" style={{ minWidth: 0 }}>
                   {g}
                 </Badge>
               ))}
               {album.genres.length > MAX_CARD_GENRES && (
                 <Tooltip label={album.genres.slice(MAX_CARD_GENRES).join(', ')} withArrow>
-                  <Text size="xs" c="dimmed">+{album.genres.length - MAX_CARD_GENRES}</Text>
+                  <Text size="xs" c="dimmed" style={{ flexShrink: 0 }}>+{album.genres.length - MAX_CARD_GENRES}</Text>
                 </Tooltip>
               )}
             </Group>
@@ -976,7 +976,7 @@ export default function ReviewHistory({ groupId, albums, members, isLoading, all
             position="bottom"
             size="90%"
             title={(() => {
-              const ga = sortedReviewed.find((g) => g.id === expandedReviewedId)
+              const ga = reviewed.find((g) => g.id === expandedReviewedId)
               if (!ga) return null
               const { album } = ga
               return (
@@ -1001,7 +1001,7 @@ export default function ReviewHistory({ groupId, albums, members, isLoading, all
             })()}
           >
             {expandedReviewedId !== null && (() => {
-              const ga = sortedReviewed.find((g) => g.id === expandedReviewedId)
+              const ga = reviewed.find((g) => g.id === expandedReviewedId)
               const review = ga ? reviewMap.get(ga.album_id) : undefined
               if (!ga || !review) return null
               return (

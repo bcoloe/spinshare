@@ -345,6 +345,20 @@ describe('ReviewHistory genres', () => {
     expect(screen.queryByText('Unguessed Album')).not.toBeInTheDocument()
   })
 
+  it('opens a deep-linked album even when the genre filter hides it', async () => {
+    const view = renderGenres([ROCK, JAZZ])
+    await userEvent.click(await screen.findByRole('textbox', { name: 'Filter by genre' }))
+    await userEvent.click(await screen.findByRole('option', { name: 'jazz' }))
+    expect(screen.queryByText('Guessed Album')).not.toBeInTheDocument()
+
+    view.rerender(
+      <ReviewHistory groupId={1} albums={[ROCK, JAZZ]} members={MEMBERS} isLoading={false} focusAlbumId={ROCK.album_id} />,
+    )
+    const drawer = await screen.findByRole('dialog')
+    expect(drawer).toHaveTextContent('Guessed Album')
+    expect(drawer).toHaveTextContent('View album page')
+  })
+
   it('hides the genre filter when no reviewed album has genres', async () => {
     renderGenres([GUESSED, UNGUESSED])
     await screen.findByText('Guessed Album')
