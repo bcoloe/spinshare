@@ -694,6 +694,11 @@ export default function ReviewHistory({ groupId, albums, members, isLoading, all
   const [reviewedFilter, setReviewedFilter] = useState('')
   const [genreFilter, setGenreFilter] = useState<string[]>([])
 
+  // The page stays mounted across groups; another group's genres don't apply here
+  useEffect(() => {
+    setGenreFilter([])
+  }, [groupId])
+
   const toggleUnreviewedSort = (f: SortField) => {
     if (unreviewedField === f) setUnreviewedDir((d) => (d === 'asc' ? 'desc' : 'asc'))
     else { setUnreviewedField(f); setUnreviewedDir('asc') }
@@ -935,7 +940,7 @@ export default function ReviewHistory({ groupId, albums, members, isLoading, all
               {reviewedDir === 'asc' ? <IconChevronUp size={16} /> : <IconChevronDown size={16} />}
             </ActionIcon>
           </Group>
-          {genreOptions.length > 0 && (
+          {(genreOptions.length > 0 || genreFilter.length > 0) && (
             <MultiSelect
               size="xs"
               placeholder={genreFilter.length ? undefined : 'Filter by genre...'}

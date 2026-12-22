@@ -359,6 +359,19 @@ describe('ReviewHistory genres', () => {
     expect(drawer).toHaveTextContent('View album page')
   })
 
+  it('clears the genre filter when switching to another group', async () => {
+    const view = renderGenres([ROCK, JAZZ])
+    await userEvent.click(await screen.findByRole('textbox', { name: 'Filter by genre' }))
+    await userEvent.click(await screen.findByRole('option', { name: 'jazz' }))
+    expect(screen.queryByText('Guessed Album')).not.toBeInTheDocument()
+
+    view.rerender(
+      <ReviewHistory groupId={2} albums={[ROCK, JAZZ]} members={MEMBERS} isLoading={false} />,
+    )
+    expect(await screen.findByText('Guessed Album')).toBeInTheDocument()
+    expect(screen.getByText('Unguessed Album')).toBeInTheDocument()
+  })
+
   it('hides the genre filter when no reviewed album has genres', async () => {
     renderGenres([GUESSED, UNGUESSED])
     await screen.findByText('Guessed Album')
