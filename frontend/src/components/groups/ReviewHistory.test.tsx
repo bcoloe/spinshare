@@ -33,9 +33,29 @@ vi.mock('../../services/albumService', () => ({
 }))
 
 // The inline review form has its own suite; a stub keeps these tests on the row.
-vi.mock('../spin/ReviewAndGuessForm', () => ({
-  default: () => <div>Review form</div>,
-}))
+// Its submit mimics the real form: the saved review refreshes the member's
+// reviews (moving the album out of the pending list) before onSubmitted runs.
+vi.mock('../spin/ReviewAndGuessForm', async () => {
+  const { useQueryClient } = await import('@tanstack/react-query')
+  return {
+    default: function ReviewFormStub({ onSubmitted }: { onSubmitted?: (s: { isFirstReview: boolean }) => void }) {
+      const qc = useQueryClient()
+      return (
+        <div>
+          Review form
+          <button
+            onClick={async () => {
+              await qc.invalidateQueries({ queryKey: ['groups', 1, 'reviews', 'me'] })
+              onSubmitted?.({ isFirstReview: false })
+            }}
+          >
+            Stub submit
+          </button>
+        </div>
+      )
+    },
+  }
+})
 
 vi.mock('../../services/statsService', () => ({
   statsService: { getAlbumGuessStats: () => Promise.resolve(undefined) },
@@ -318,19 +338,18 @@ describe('ReviewHistory genres', () => {
 
   it('offers only genres present in the history, sorted', async () => {
     renderGenres([ROCK, JAZZ])
-    await userEvent.click(await screen.findByRole('textbox', { name: 'Filter by genre' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Filter by genre' }))
     const options = (await screen.findAllByRole('option')).map((o) => o.textContent)
     expect(options).toEqual(['indie', 'jazz', 'pop', 'rock', 'shoegaze'])
   })
 
   it('filters reviewed albums to the selected genres', async () => {
     renderGenres([ROCK, JAZZ])
-    await userEvent.click(await screen.findByRole('textbox', { name: 'Filter by genre' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Filter by genre' }))
     await userEvent.click(await screen.findByRole('option', { name: 'jazz' }))
     expect(screen.getByText('Unguessed Album')).toBeInTheDocument()
     expect(screen.queryByText('Guessed Album')).not.toBeInTheDocument()
 
-    await userEvent.click(screen.getByRole('textbox', { name: 'Filter by genre' }))
     await userEvent.click(await screen.findByRole('option', { name: 'shoegaze' }))
     expect(screen.getByText('Guessed Album')).toBeInTheDocument()
     expect(screen.getByText('Unguessed Album')).toBeInTheDocument()
@@ -338,7 +357,7 @@ describe('ReviewHistory genres', () => {
 
   it('combines the genre filter with the text filter', async () => {
     renderGenres([ROCK, JAZZ])
-    await userEvent.click(await screen.findByRole('textbox', { name: 'Filter by genre' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Filter by genre' }))
     await userEvent.click(await screen.findByRole('option', { name: 'rock' }))
     await userEvent.type(screen.getByPlaceholderText(/nominator/), 'Unguessed')
     expect(screen.queryByText('Guessed Album')).not.toBeInTheDocument()
@@ -347,7 +366,7 @@ describe('ReviewHistory genres', () => {
 
   it('opens a deep-linked album even when the genre filter hides it', async () => {
     const view = renderGenres([ROCK, JAZZ])
-    await userEvent.click(await screen.findByRole('textbox', { name: 'Filter by genre' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Filter by genre' }))
     await userEvent.click(await screen.findByRole('option', { name: 'jazz' }))
     expect(screen.queryByText('Guessed Album')).not.toBeInTheDocument()
 
@@ -361,7 +380,7 @@ describe('ReviewHistory genres', () => {
 
   it('clears the genre filter when switching to another group', async () => {
     const view = renderGenres([ROCK, JAZZ])
-    await userEvent.click(await screen.findByRole('textbox', { name: 'Filter by genre' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Filter by genre' }))
     await userEvent.click(await screen.findByRole('option', { name: 'jazz' }))
     expect(screen.queryByText('Guessed Album')).not.toBeInTheDocument()
 
@@ -375,6 +394,128 @@ describe('ReviewHistory genres', () => {
   it('hides the genre filter when no reviewed album has genres', async () => {
     renderGenres([GUESSED, UNGUESSED])
     await screen.findByText('Guessed Album')
-    expect(screen.queryByRole('textbox', { name: 'Filter by genre' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Filter by genre' })).not.toBeInTheDocument()
+  })
+})
+
+describe('ReviewHistory genre filter control', () => {
+  const ROCK = { ...GUESSED, album: { ...GUESSED.album, genres: ['rock', 'indie'] } }
+  const JAZZ = { ...UNGUESSED, album: { ...UNGUESSED.album, genres: ['jazz'] } }
+
+  beforeEach(() => {
+    mockGetMyReviews.mockResolvedValue([review(GUESSED), review(UNGUESSED)])
+    mockGetMyGuesses.mockResolvedValue([guess(GUESSED)])
+  })
+
+  it('summarises the selection instead of listing every genre, and clears it', async () => {
+    renderWithProviders(<ReviewHistory groupId={1} albums={[ROCK, JAZZ]} members={MEMBERS} isLoading={false} />)
+    const control = await screen.findByRole('button', { name: 'Filter by genre' })
+    await userEvent.click(control)
+    await userEvent.click(await screen.findByRole('option', { name: 'rock' }))
+    expect(control).toHaveTextContent('rock')
+    await userEvent.click(screen.getByRole('option', { name: 'jazz' }))
+    expect(control).toHaveTextContent('2 genres')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Clear genre filter' }))
+    expect(control).toHaveTextContent('Filter by genre')
+    expect(screen.getByText('Guessed Album')).toBeInTheDocument()
+    expect(screen.getByText('Unguessed Album')).toBeInTheDocument()
+  })
+})
+
+describe('ReviewHistory pending genres', () => {
+  const ROCK = { ...GUESSED, album: { ...GUESSED.album, genres: ['rock', 'indie', 'pop'] } }
+  const JAZZ = { ...UNGUESSED, album: { ...UNGUESSED.album, genres: ['jazz'] } }
+
+  beforeEach(() => {
+    mockGetMyReviews.mockResolvedValue([])
+    mockGetMyGuesses.mockResolvedValue([])
+  })
+
+  function renderPending(albums: GroupAlbumResponse[]) {
+    return renderWithProviders(
+      <ReviewHistory groupId={1} albums={albums} members={MEMBERS} isLoading={false} />,
+    )
+  }
+
+  it('shows genres on pending rows', async () => {
+    renderPending([ROCK, JAZZ])
+    await screen.findByText('Pending Reviews (2)')
+    const badge = { selector: '.mantine-Badge-label' }
+    expect(screen.getByText('rock', badge)).toBeInTheDocument()
+    expect(screen.getByText('indie', badge)).toBeInTheDocument()
+    expect(screen.queryByText('pop', badge)).not.toBeInTheDocument()
+    expect(screen.getByText('+1')).toBeInTheDocument()
+    expect(screen.getByText('jazz', badge)).toBeInTheDocument()
+  })
+
+  it('filters pending albums to the selected genres', async () => {
+    renderPending([ROCK, JAZZ])
+    await userEvent.click(await screen.findByRole('button', { name: 'Filter by genre' }))
+    const options = (await screen.findAllByRole('option')).map((o) => o.textContent)
+    expect(options).toEqual(['indie', 'jazz', 'pop', 'rock'])
+
+    await userEvent.click(screen.getByRole('option', { name: 'jazz' }))
+    expect(screen.getByText('Unguessed Album')).toBeInTheDocument()
+    expect(screen.queryByText('Guessed Album')).not.toBeInTheDocument()
+    expect(screen.getByText('Pending Reviews (1 of 2)')).toBeInTheDocument()
+  })
+
+  it('hides the pending genre filter when no pending album has genres', async () => {
+    renderPending([GUESSED, UNGUESSED])
+    await screen.findByText('Pending Reviews (2)')
+    expect(screen.queryByRole('button', { name: 'Filter by genre' })).not.toBeInTheDocument()
+  })
+})
+
+describe('ReviewHistory submitting a pending review', () => {
+  beforeEach(() => {
+    mockGetMyGuesses.mockResolvedValue([])
+  })
+
+  it('keeps the confirmation open after the album leaves the pending list, then shows the group reviews', async () => {
+    mockGetMyReviews.mockResolvedValueOnce([]).mockResolvedValue([review(GUESSED)])
+    renderWithProviders(
+      <ReviewHistory groupId={1} albums={[GUESSED]} members={MEMBERS} isLoading={false} />,
+    )
+    await userEvent.click(await screen.findByText('Review Now'))
+    await userEvent.click(screen.getByRole('button', { name: 'Stub submit' }))
+
+    // The album is now reviewed: its pending row (and form) are gone, the modal stays
+    await waitFor(() => expect(screen.queryByText('Review form')).not.toBeInTheDocument())
+    expect(await screen.findByText('Review submitted')).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'See group reviews' }))
+    await waitFor(() => expect(screen.queryByText('Review submitted')).not.toBeInTheDocument())
+    const drawer = await screen.findByRole('dialog')
+    expect(drawer).toHaveTextContent('Guessed Album')
+    expect(drawer).toHaveTextContent('View album page')
+  })
+})
+
+describe('ReviewHistory on mobile', () => {
+  const originalMatchMedia = window.matchMedia
+
+  beforeEach(() => {
+    mockGetMyReviews.mockResolvedValue([])
+    mockGetMyGuesses.mockResolvedValue([])
+    window.matchMedia = ((query: string) => ({
+      ...originalMatchMedia(query),
+      matches: query === '(max-width: 48em)',
+    })) as typeof window.matchMedia
+    return () => {
+      window.matchMedia = originalMatchMedia
+    }
+  })
+
+  it('opens a pending review in a drawer rather than inside the scrolling table', async () => {
+    renderWithProviders(
+      <ReviewHistory groupId={1} albums={[GUESSED]} members={MEMBERS} isLoading={false} />,
+    )
+    await userEvent.click(await screen.findByText('Review Now'))
+    const drawer = await screen.findByRole('dialog')
+    expect(within(drawer).getByText('Review form')).toBeInTheDocument()
+    expect(within(drawer).getByText('Guessed Album')).toBeInTheDocument()
+    expect(screen.getAllByText('Review form')).toHaveLength(1)
   })
 })
