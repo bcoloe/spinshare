@@ -26,6 +26,7 @@ import GuessResult from './GuessResult'
 import GuestReviewPrompt from './GuestReviewPrompt'
 import type { ReviewResponse } from '../../types/album'
 import ReviewComment from '../common/ReviewComment'
+import ReviewSubmittedModal, { type SubmittedReview } from './ReviewSubmittedModal'
 import RichTextarea from '../common/RichTextarea'
 
 interface Props {
@@ -34,6 +35,11 @@ interface Props {
   groupAlbumId: number
   addedBy: number | null
   allowGuessing?: boolean
+  /**
+   * Takes over the post-submit confirmation. A host whose list moves the album
+   * elsewhere once it is reviewed (unmounting this form) shows the modal itself.
+   */
+  onSubmitted?: (submitted: SubmittedReview) => void
 }
 
 // ==================== AVATAR SELECTOR ====================
@@ -133,7 +139,7 @@ function ReviewSummary({ review }: { review: ReviewResponse }) {
 
 // ==================== MAIN COMPONENT ====================
 
-export default function ReviewAndGuessForm({ albumId, groupId, groupAlbumId, addedBy, allowGuessing = true }: Props) {
+export default function ReviewAndGuessForm({ albumId, groupId, groupAlbumId, addedBy, allowGuessing = true, onSubmitted }: Props) {
   const { user } = useAuth()
   const navigate = useNavigate()
   const { data: existingReview, isLoading: reviewLoading, isSuccess: reviewLoaded } = useMyReview(albumId, !!user)
@@ -154,7 +160,7 @@ export default function ReviewAndGuessForm({ albumId, groupId, groupAlbumId, add
   const [editRating, setEditRating] = useState(0)
   const [editComment, setEditComment] = useState('')
   const [confirmOpen, { open: openConfirm, close: closeConfirm }] = useDisclosure(false)
-  const [resultModal, setResultModal] = useState<{ isFirstReview: boolean } | null>(null)
+  const [resultModal, setResultModal] = useState<SubmittedReview | null>(null)
   // The buttons' own loading states, never the mutations': autosave shares those,
   // and a background save disabling Submit mid-click swallows the click (#186).
   const [submitting, setSubmitting] = useState(false)
@@ -223,24 +229,11 @@ export default function ReviewAndGuessForm({ albumId, groupId, groupAlbumId, add
   )
 
   const resultModalEl = (
-    <Modal
-      opened={!!resultModal}
+    <ReviewSubmittedModal
+      submitted={resultModal}
       onClose={() => setResultModal(null)}
-      title={resultModal?.isFirstReview ? '🎉 First to review!' : 'Review submitted'}
-      centered
-    >
-      <Text size="sm" mb="lg">
-        {resultModal?.isFirstReview
-          ? "You're the first person in the group to review this album."
-          : 'Your review has been saved.'}
-      </Text>
-      <Group justify="flex-end">
-        <Button variant="default" onClick={() => setResultModal(null)}>
-          {resultModal?.isFirstReview ? 'Nice!' : 'Close'}
-        </Button>
-        <Button onClick={goToHistory}>View group review history</Button>
-      </Group>
-    </Modal>
+      onViewReviews={goToHistory}
+    />
   )
 
   let body: React.ReactNode
@@ -391,7 +384,9 @@ export default function ReviewAndGuessForm({ albumId, groupId, groupAlbumId, add
           }
         }
 
-        setResultModal({ isFirstReview: submittedReview.is_first_review })
+        const submitted = { isFirstReview: submittedReview.is_first_review }
+        if (onSubmitted) onSubmitted(submitted)
+        else setResultModal(submitted)
       } finally {
         setSubmitting(false)
       }

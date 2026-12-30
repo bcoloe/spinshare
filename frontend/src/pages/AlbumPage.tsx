@@ -441,7 +441,7 @@ export default function AlbumPage() {
               <>
                 <Title order={2} lineClamp={2}>{album?.title}</Title>
                 {album?.artist && (
-                  <ArtistLink artist={album.artist} size="lg" w="fit-content" />
+                  <ArtistLink artist={album.artist} size="lg" />
                 )}
                 <Group gap="xs" mt={4}>
                   {releaseYear && (

@@ -11,7 +11,6 @@ import {
   Drawer,
   Group,
   Image,
-  MultiSelect,
   Paper,
   Select,
   Skeleton,
@@ -23,7 +22,7 @@ import {
   Tooltip,
   UnstyledButton,
 } from '@mantine/core'
-import { useDisclosure } from '@mantine/hooks'
+import { useDisclosure, useMediaQuery } from '@mantine/hooks'
 import { notifications } from '@mantine/notifications'
 import { useQuery } from '@tanstack/react-query'
 import {
@@ -48,9 +47,12 @@ import PriorityPickMark from '../albums/PriorityPickMark'
 import AlbumServiceLinks from '../albums/AlbumServiceLinks'
 import LinkRepairControl from '../albums/LinkRepairControl'
 import ArtistLink from '../albums/ArtistLink'
+import GenreBadges from '../albums/GenreBadges'
+import GenreFilter from '../common/GenreFilter'
 import { NominatorLinks, NominatorSummary } from '../albums/Nominators'
 import GuessResult from '../spin/GuessResult'
 import ReviewAndGuessForm from '../spin/ReviewAndGuessForm'
+import ReviewSubmittedModal, { type SubmittedReview } from '../spin/ReviewSubmittedModal'
 import type { AlbumReviewItem, CheckGuessResponse, GroupAlbumResponse, ReviewResponse } from '../../types/album'
 import type { GroupMemberResponse } from '../../types/group'
 import type { MemberGuessResult } from '../../types/stats'
@@ -62,8 +64,13 @@ type SortField = 'title' | 'artist' | 'date' | 'release' | 'nominator'
 type ReviewedSortField = SortField | 'rating' | 'avg_rating'
 type SortDir = 'asc' | 'desc'
 
-// Genre badges shown per reviewed card; the rest are summarised as "+N"
+// Genre badges shown per row; the rest are summarised as "+N"
 const MAX_CARD_GENRES = 3
+const MAX_ROW_GENRES = 2
+
+// Below this width a review opens in a drawer instead of inside the table row,
+// which scrolls sideways and would push the form off-screen.
+const MOBILE_QUERY = '(max-width: 48em)'
 
 // ==================== HELPERS ====================
 
@@ -89,6 +96,17 @@ function formatReleaseDate(releaseDate: string | null): string {
   const year = parts[0]
   const month = new Date(releaseDate + (parts.length === 2 ? '-01' : '')).toLocaleDateString(undefined, { month: 'short' })
   return `${month} ${year}`
+}
+
+// The genres present in the given albums, sorted. Filters offer only these, so
+// they can never select a genre that matches nothing.
+function genreOptionsOf(albums: GroupAlbumResponse[]): string[] {
+  return [...new Set(albums.flatMap((ga) => ga.album.genres))].sort((a, b) => a.localeCompare(b))
+}
+
+// Whether the album has any of the selected genres (an empty selection matches all)
+function matchesGenres(ga: GroupAlbumResponse, selected: string[]): boolean {
+  return selected.length === 0 || ga.album.genres.some((g) => selected.includes(g))
 }
 
 function sortAlbums(
@@ -282,17 +300,72 @@ function InlineGuessForm({ groupId, ga }: InlineGuessFormProps) {
 
 // ==================== UNREVIEWED ROW ====================
 
+interface ReviewPaneProps {
+  ga: GroupAlbumResponse
+  groupId: number
+  allowGuessing: boolean
+  onSubmitted: (submitted: SubmittedReview) => void
+  onLinkRepairOpenChange?: (open: boolean) => void
+}
+
+// Service links plus the review form for an album the member hasn't reviewed
+function ReviewPane({ ga, groupId, allowGuessing, onSubmitted, onLinkRepairOpenChange }: ReviewPaneProps) {
+  return (
+    <Stack gap="md">
+      <Stack gap={4}>
+        <AlbumServiceLinks album={ga.album} />
+        <LinkRepairControl album={ga.album} onOpenChange={onLinkRepairOpenChange} />
+      </Stack>
+      <ReviewAndGuessForm
+        albumId={ga.album_id}
+        groupId={groupId}
+        groupAlbumId={ga.id}
+        addedBy={ga.added_by}
+        allowGuessing={allowGuessing}
+        onSubmitted={onSubmitted}
+      />
+    </Stack>
+  )
+}
+
+// ==================== DRAWER TITLE ====================
+
+function DrawerAlbumTitle({ ga, showAvg }: { ga: GroupAlbumResponse; showAvg: boolean }) {
+  const { album } = ga
+  return (
+    <Group gap="sm" wrap="nowrap" style={{ flex: 1, minWidth: 0, paddingRight: 8 }}>
+      {album.cover_url
+        ? <Image src={album.cover_url} w={52} h={52} radius="sm" style={{ flexShrink: 0 }} />
+        : <div style={{ width: 52, height: 52, background: 'var(--mantine-color-dark-5)', borderRadius: 4, flexShrink: 0 }} />
+      }
+      <Stack gap={2} style={{ flex: 1, minWidth: 0 }}>
+        <Group gap={4} wrap="nowrap">
+          <Text size="sm" fw={600} lineClamp={1} style={{ minWidth: 0 }}>{album.title}</Text>
+          {ga.is_priority_pick && <PriorityPickMark variant="icon" />}
+        </Group>
+        <ArtistLink artist={album.artist} size="xs" lineClamp={1} />
+        <Text size="xs" c="dimmed">{formatReleaseDate(album.release_date)}</Text>
+      </Stack>
+      {showAvg && ga.avg_rating !== null && (
+        <Text fw={700} size="lg" c={ratingColor(ga.avg_rating)} style={{ flexShrink: 0 }}>{ga.avg_rating}</Text>
+      )}
+    </Group>
+  )
+}
+
+// ==================== UNREVIEWED ROW ====================
+
 interface UnreviewedRowProps {
   ga: GroupAlbumResponse
   groupId: number
-  members: GroupMemberResponse[]
   isExpanded: boolean
   onToggle: () => void
+  onSubmitted: (submitted: SubmittedReview) => void
   allowGuessing?: boolean
   hasDraft?: boolean
 }
 
-function UnreviewedRow({ ga, groupId, members: _members, isExpanded, onToggle, allowGuessing = true, hasDraft = false }: UnreviewedRowProps) {
+function UnreviewedRow({ ga, groupId, isExpanded, onToggle, onSubmitted, allowGuessing = true, hasDraft = false }: UnreviewedRowProps) {
   const { album } = ga
   const navigate = useNavigate()
   const actionColor = isExpanded ? 'dimmed' : hasDraft ? 'teal' : 'violet'
@@ -323,6 +396,9 @@ function UnreviewedRow({ ga, groupId, members: _members, isExpanded, onToggle, a
         <Table.Td>
           <ArtistLink artist={album.artist} size="sm" lineClamp={1} />
         </Table.Td>
+        <Table.Td style={{ maxWidth: 200 }}>
+          <GenreBadges genres={album.genres} max={MAX_ROW_GENRES} />
+        </Table.Td>
         <Table.Td>
           <Text size="sm" c="dimmed" style={{ whiteSpace: 'nowrap' }}>
             {formatReleaseDate(album.release_date)}
@@ -349,22 +425,10 @@ function UnreviewedRow({ ga, groupId, members: _members, isExpanded, onToggle, a
       {isExpanded && (
         <Table.Tr>
           <Table.Td
-            colSpan={6}
+            colSpan={7}
             style={{ background: 'var(--mantine-color-dark-7)', padding: '16px 20px' }}
           >
-            <Stack gap="md">
-              <Stack gap={4}>
-                <AlbumServiceLinks album={album} />
-                <LinkRepairControl album={album} />
-              </Stack>
-              <ReviewAndGuessForm
-                albumId={album.id}
-                groupId={groupId}
-                groupAlbumId={ga.id}
-                addedBy={ga.added_by}
-                allowGuessing={allowGuessing}
-              />
-            </Stack>
+            <ReviewPane ga={ga} groupId={groupId} allowGuessing={allowGuessing} onSubmitted={onSubmitted} />
           </Table.Td>
         </Table.Tr>
       )}
@@ -625,20 +689,7 @@ function ReviewedCard({ ga, review, nominators, allowGuessing, guessResult, curr
             )}
             <Text size="xs" c="dimmed">{formatDate(spunDate(ga))}</Text>
           </Group>
-          {album.genres.length > 0 && (
-            <Group gap={4} wrap="nowrap" style={{ overflow: 'hidden' }}>
-              {album.genres.slice(0, MAX_CARD_GENRES).map((g) => (
-                <Badge key={g} size="xs" variant="light" color="violet" style={{ minWidth: 0 }}>
-                  {g}
-                </Badge>
-              ))}
-              {album.genres.length > MAX_CARD_GENRES && (
-                <Tooltip label={album.genres.slice(MAX_CARD_GENRES).join(', ')} withArrow>
-                  <Text size="xs" c="dimmed" style={{ flexShrink: 0 }}>+{album.genres.length - MAX_CARD_GENRES}</Text>
-                </Tooltip>
-              )}
-            </Group>
-          )}
+          <GenreBadges genres={album.genres} max={MAX_CARD_GENRES} />
         </Stack>
         <Stack gap={2} align="flex-end" style={{ flexShrink: 0 }}>
           <Text fw={700} size="md" c={ratingColor(review.rating)}>{review.rating}</Text>
@@ -693,10 +744,18 @@ export default function ReviewHistory({ groupId, albums, members, isLoading, all
   const [reviewedDir, setReviewedDir] = useState<SortDir>('desc')
   const [reviewedFilter, setReviewedFilter] = useState('')
   const [genreFilter, setGenreFilter] = useState<string[]>([])
+  const [pendingGenreFilter, setPendingGenreFilter] = useState<string[]>([])
+  const isMobile = useMediaQuery(MOBILE_QUERY)
+  // On mobile, the pending/in-progress album being reviewed in the drawer
+  const [reviewDrawerId, setReviewDrawerId] = useState<number | null>(null)
+  // A review just submitted from this view. The album leaves the pending list
+  // (unmounting its form) once saved, so the confirmation lives here instead.
+  const [submitted, setSubmitted] = useState<(SubmittedReview & { gaId: number }) | null>(null)
 
   // The page stays mounted across groups; another group's genres don't apply here
   useEffect(() => {
     setGenreFilter([])
+    setPendingGenreFilter([])
   }, [groupId])
 
   const toggleUnreviewedSort = (f: SortField) => {
@@ -761,27 +820,26 @@ export default function ReviewHistory({ groupId, albums, members, isLoading, all
     [albums, reviewMap],
   )
 
+  const pendingGenreOptions = useMemo(() => genreOptionsOf(pending), [pending])
   const sortedPending = useMemo(
-    () => sortAlbums(pending, unreviewedField, unreviewedDir),
-    [pending, unreviewedField, unreviewedDir],
+    () => sortAlbums(
+      pending.filter((ga) => matchesGenres(ga, pendingGenreFilter)),
+      unreviewedField,
+      unreviewedDir,
+    ),
+    [pending, pendingGenreFilter, unreviewedField, unreviewedDir],
   )
   const sortedInProgress = useMemo(
     () => sortAlbums(inProgress, unreviewedField, unreviewedDir),
     [inProgress, unreviewedField, unreviewedDir],
   )
-  // Only genres present in the member's reviewed albums are offered, so the
-  // filter can never select a genre that matches nothing.
-  const genreOptions = useMemo(
-    () => [...new Set(reviewed.flatMap((ga) => ga.album.genres))].sort((a, b) => a.localeCompare(b)),
-    [reviewed],
-  )
+  const genreOptions = useMemo(() => genreOptionsOf(reviewed), [reviewed])
 
   const filteredReviewed = useMemo(() => {
     const q = reviewedFilter.toLowerCase()
-    const genres = new Set(genreFilter)
     return reviewed.filter(
       (ga) =>
-        (genres.size === 0 || ga.album.genres.some((g) => genres.has(g))) &&
+        matchesGenres(ga, genreFilter) &&
         (!q ||
           ga.album.title.toLowerCase().includes(q) ||
           ga.album.artist.toLowerCase().includes(q) ||
@@ -802,6 +860,11 @@ export default function ReviewHistory({ groupId, albums, members, isLoading, all
 
   const toggleExpand = (id: number) => setExpandedId((prev) => (prev === id ? null : id))
   const toggleInProgressExpand = (id: number) => setExpandedInProgressId((prev) => (prev === id ? null : id))
+
+  const handleSubmitted = (ga: GroupAlbumResponse) => (result: SubmittedReview) => {
+    setReviewDrawerId(null)
+    setSubmitted({ ...result, gaId: ga.id })
+  }
 
   useEffect(() => {
     // Forget the last focus once it's cleared, so following the same link
@@ -834,7 +897,7 @@ export default function ReviewHistory({ groupId, albums, members, isLoading, all
   }
 
   const unreviewedTable = (rows: GroupAlbumResponse[], expandedRowId: number | null, onToggle: (id: number) => void, hasDraft: boolean) => (
-    <Table.ScrollContainer minWidth={500}>
+    <Table.ScrollContainer minWidth={600}>
     <Table highlightOnHover verticalSpacing="sm">
       <Table.Thead>
         <Table.Tr>
@@ -844,6 +907,9 @@ export default function ReviewHistory({ groupId, albums, members, isLoading, all
           </Table.Th>
           <Table.Th>
             <SortButton field="artist" label="Artist" active={unreviewedField} dir={unreviewedDir} onClick={toggleUnreviewedSort} />
+          </Table.Th>
+          <Table.Th>
+            <Text size="xs" c="dimmed">Genres</Text>
           </Table.Th>
           <Table.Th>
             <SortButton field="release" label="Released" active={unreviewedField} dir={unreviewedDir} onClick={toggleUnreviewedSort} />
@@ -860,9 +926,9 @@ export default function ReviewHistory({ groupId, albums, members, isLoading, all
             key={ga.id}
             ga={ga}
             groupId={groupId}
-            members={members}
-            isExpanded={expandedRowId === ga.id}
-            onToggle={() => onToggle(ga.id)}
+            isExpanded={!isMobile && expandedRowId === ga.id}
+            onToggle={() => (isMobile ? setReviewDrawerId(ga.id) : onToggle(ga.id))}
+            onSubmitted={handleSubmitted(ga)}
             allowGuessing={allowGuessing}
             hasDraft={hasDraft}
           />
@@ -896,12 +962,22 @@ export default function ReviewHistory({ groupId, albums, members, isLoading, all
             <Group gap="xs">
               {pendingOpen ? <IconChevronDown size={16} /> : <IconChevronRight size={16} />}
               <Text fw={600} size="sm">
-                Pending Reviews ({pending.length})
+                Pending Reviews ({pendingGenreFilter.length > 0 ? `${sortedPending.length} of ${pending.length}` : pending.length})
               </Text>
             </Group>
           </UnstyledButton>
           <Collapse in={pendingOpen}>
-            {unreviewedTable(sortedPending, expandedId, toggleExpand, false)}
+            <Stack gap="xs">
+              {(pendingGenreOptions.length > 0 || pendingGenreFilter.length > 0) && (
+                <GenreFilter
+                  options={pendingGenreOptions}
+                  value={pendingGenreFilter}
+                  onChange={setPendingGenreFilter}
+                  w={{ base: '100%', sm: 260 }}
+                />
+              )}
+              {unreviewedTable(sortedPending, expandedId, toggleExpand, false)}
+            </Stack>
           </Collapse>
         </Stack>
       )}
@@ -909,50 +985,53 @@ export default function ReviewHistory({ groupId, albums, members, isLoading, all
       {reviewed.length > 0 && (
         <Stack gap="xs">
           <Text fw={600} size="sm">Review History</Text>
-          <Group gap="xs" align="center" wrap="nowrap">
+          {/* Search takes its own line on narrow screens; genre + sort share the next */}
+          <Group gap="xs" align="center" wrap="wrap">
             <TextInput
               placeholder="Filter by album, artist, or nominator..."
               size="xs"
               value={reviewedFilter}
               onChange={(e) => setReviewedFilter(e.currentTarget.value)}
-              style={{ flex: 1 }}
+              style={{ flex: '1 1 260px' }}
             />
-            <Text size="xs" c="dimmed" style={{ whiteSpace: 'nowrap' }}>Sort by</Text>
-            <Select
-              size="xs"
-              value={reviewedField}
-              onChange={(v) => v && setReviewedField(v as ReviewedSortField)}
-              data={[
-                { value: 'date', label: 'Selected Date' },
-                { value: 'title', label: 'Album' },
-                { value: 'artist', label: 'Artist' },
-                { value: 'release', label: 'Released' },
-                { value: 'rating', label: 'My Rating' },
-                { value: 'avg_rating', label: 'Group Avg' },
-                { value: 'nominator', label: 'Nominated By' },
-              ]}
-              w="auto"
-            />
-            <ActionIcon
-              variant="subtle"
-              onClick={() => setReviewedDir((d) => (d === 'asc' ? 'desc' : 'asc'))}
-            >
-              {reviewedDir === 'asc' ? <IconChevronUp size={16} /> : <IconChevronDown size={16} />}
-            </ActionIcon>
+            <Group gap="xs" wrap="nowrap" justify="flex-end" style={{ flex: '1 1 300px' }}>
+              {(genreOptions.length > 0 || genreFilter.length > 0) && (
+                <GenreFilter
+                  options={genreOptions}
+                  value={genreFilter}
+                  onChange={setGenreFilter}
+                  style={{ flex: 1, minWidth: 0 }}
+                />
+              )}
+              <Text size="xs" c="dimmed" visibleFrom="sm" style={{ whiteSpace: 'nowrap' }}>Sort by</Text>
+              <Select
+                size="xs"
+                aria-label="Sort by"
+                value={reviewedField}
+                onChange={(v) => v && setReviewedField(v as ReviewedSortField)}
+                data={[
+                  { value: 'date', label: 'Selected Date' },
+                  { value: 'title', label: 'Album' },
+                  { value: 'artist', label: 'Artist' },
+                  { value: 'release', label: 'Released' },
+                  { value: 'rating', label: 'My Rating' },
+                  { value: 'avg_rating', label: 'Group Avg' },
+                  { value: 'nominator', label: 'Nominated By' },
+                ]}
+                allowDeselect={false}
+                w={130}
+                style={{ flexShrink: 0 }}
+              />
+              <ActionIcon
+                variant="subtle"
+                aria-label={reviewedDir === 'asc' ? 'Sort ascending' : 'Sort descending'}
+                onClick={() => setReviewedDir((d) => (d === 'asc' ? 'desc' : 'asc'))}
+                style={{ flexShrink: 0 }}
+              >
+                {reviewedDir === 'asc' ? <IconChevronUp size={16} /> : <IconChevronDown size={16} />}
+              </ActionIcon>
+            </Group>
           </Group>
-          {(genreOptions.length > 0 || genreFilter.length > 0) && (
-            <MultiSelect
-              size="xs"
-              placeholder={genreFilter.length ? undefined : 'Filter by genre...'}
-              aria-label="Filter by genre"
-              data={genreOptions}
-              value={genreFilter}
-              onChange={setGenreFilter}
-              searchable
-              clearable
-              nothingFoundMessage="No matching genres"
-            />
-          )}
           <Stack gap="xs">
             {sortedReviewed.map((ga) => (
               <ReviewedCard
@@ -982,27 +1061,7 @@ export default function ReviewHistory({ groupId, albums, members, isLoading, all
             size="90%"
             title={(() => {
               const ga = reviewed.find((g) => g.id === expandedReviewedId)
-              if (!ga) return null
-              const { album } = ga
-              return (
-                <Group gap="sm" wrap="nowrap" style={{ flex: 1, minWidth: 0, paddingRight: 8 }}>
-                  {album.cover_url
-                    ? <Image src={album.cover_url} w={52} h={52} radius="sm" style={{ flexShrink: 0 }} />
-                    : <div style={{ width: 52, height: 52, background: 'var(--mantine-color-dark-5)', borderRadius: 4, flexShrink: 0 }} />
-                  }
-                  <Stack gap={2} style={{ flex: 1, minWidth: 0 }}>
-                    <Group gap={4} wrap="nowrap">
-                      <Text size="sm" fw={600} lineClamp={1} style={{ minWidth: 0 }}>{album.title}</Text>
-                      {ga.is_priority_pick && <PriorityPickMark variant="icon" />}
-                    </Group>
-                    <ArtistLink artist={album.artist} size="xs" lineClamp={1} />
-                    <Text size="xs" c="dimmed">{formatReleaseDate(album.release_date)}</Text>
-                  </Stack>
-                  {ga.avg_rating !== null && (
-                    <Text fw={700} size="lg" c={ratingColor(ga.avg_rating)} style={{ flexShrink: 0 }}>{ga.avg_rating}</Text>
-                  )}
-                </Group>
-              )
+              return ga ? <DrawerAlbumTitle ga={ga} showAvg /> : null
             })()}
           >
             {expandedReviewedId !== null && (() => {
@@ -1043,6 +1102,43 @@ export default function ReviewHistory({ groupId, albums, members, isLoading, all
           </Drawer>
         </Stack>
       )}
+
+      {/* On mobile a pending review opens here: the table scrolls sideways, so
+          a form inside its row would run off the screen. */}
+      {(() => {
+        const ga = isMobile ? albums.find((g) => g.id === reviewDrawerId) : undefined
+        return (
+          <Drawer
+            opened={!!ga}
+            closeOnEscape={!linkRepairOpen}
+            onClose={() => setReviewDrawerId(null)}
+            position="bottom"
+            size="90%"
+            title={ga ? <DrawerAlbumTitle ga={ga} showAvg={false} /> : null}
+          >
+            {ga && (
+              <ReviewPane
+                key={ga.id}
+                ga={ga}
+                groupId={groupId}
+                allowGuessing={allowGuessing}
+                onSubmitted={handleSubmitted(ga)}
+                onLinkRepairOpenChange={setLinkRepairOpen}
+              />
+            )}
+          </Drawer>
+        )
+      })()}
+
+      <ReviewSubmittedModal
+        submitted={submitted}
+        onClose={() => setSubmitted(null)}
+        viewLabel="See group reviews"
+        onViewReviews={() => {
+          if (submitted) setExpandedReviewedId(submitted.gaId)
+          setSubmitted(null)
+        }}
+      />
     </Stack>
   )
 }

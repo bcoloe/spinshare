@@ -22,4 +22,10 @@ describe('ArtistLink', () => {
     fireEvent.click(screen.getByRole('link', { name: 'Radiohead' }))
     expect(onParentClick).not.toHaveBeenCalled()
   })
+
+  it('is only as wide as the name, even when line-clamped', () => {
+    renderWithProviders(<ArtistLink artist="Radiohead" lineClamp={1} />)
+    const link = screen.getByRole('link', { name: 'Radiohead' })
+    expect(link).toHaveStyle({ width: 'fit-content', maxWidth: '100%' })
+  })
 })

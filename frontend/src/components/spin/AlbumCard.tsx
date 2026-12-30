@@ -53,7 +53,7 @@ export default function AlbumCard({ album, groupId, showGroupCount = false, mask
           <Anchor component={Link} to={`/albums/${album.id}`} underline="hover" c="inherit">
             <Title order={3} lineClamp={2}>{album.title}</Title>
           </Anchor>
-          <ArtistLink artist={album.artist} size="lg" display="block" w="fit-content" />
+          <ArtistLink artist={album.artist} size="lg" display="block" />
           {year && <Text size="sm" c="dimmed">{year}</Text>}
         </div>
         {album.genres.length > 0 && (
