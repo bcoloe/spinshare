@@ -891,12 +891,22 @@ class GroupAlbumService:
         """Return a deterministic, capped pool of users to present as guessing candidates.
 
         The pool always contains at least one nominator when one exists. Remaining slots
-        are filled by a random sample of the other group members, seeded per album, so
-        every member sees the same choices for a given album (idempotent across callers)
-        while the fillers rotate from album to album. Filling by a fixed order instead
-        (e.g. lowest user_id) would put the same members in every pool, making any other
-        nominator the obvious odd one out. The final pool is then shuffled with the same
-        seed so the nominator does not always appear first.
+        are filled from the album's other plausible nominators, in priority order (see
+        ``_filler_candidate_ids``):
+
+        1. members with a nomination outstanding when the album was drawn — they could
+           genuinely have been drawn;
+        2. members who have nominated in the group at some other time.
+
+        Members who have never nominated are not offered: guessers would eliminate them
+        on sight. The pool may therefore be smaller than the cap.
+
+        Each tier is sampled at random, seeded per album, so every member sees the same
+        choices for a given album (idempotent across callers) while the fillers rotate
+        from album to album. Filling by a fixed order instead (e.g. lowest user_id) would
+        put the same members in every pool, making any other nominator the obvious odd
+        one out. The final pool is then shuffled with the same seed so the nominator does
+        not always appear first.
 
         Pool size is bounded by the group's ``guess_user_cap`` setting (default 5).
 
@@ -935,18 +945,24 @@ class GroupAlbumService:
         )
 
         # Nominators are prioritised when selecting the capped pool so at least one is
-        # always present; non-nominators fill any remaining slots.
-        nominators = [u for u in all_members if u.id in nominator_ids]
-        non_nominators = [u for u in all_members if u.id not in nominator_ids]
+        # always present; the filler tiers then take any remaining slots in order.
+        outstanding_ids, ever_ids = self._filler_candidate_ids(group, group_album)
+        others = [u for u in all_members if u.id not in nominator_ids]
+        tiers = [
+            [u for u in others if u.id in outstanding_ids],
+            [u for u in others if u.id in ever_ids and u.id not in outstanding_ids],
+        ]
 
         # A per-album seed keeps the pool and its order identical for every caller.
         # Members are sorted by user_id above, so the seeded draws are reproducible.
         rng = random.Random(group_album.album_id)
 
-        pool = nominators[:cap]
-        remaining = cap - len(pool)
-        if remaining > 0:
-            pool.extend(rng.sample(non_nominators, min(remaining, len(non_nominators))))
+        pool = [u for u in all_members if u.id in nominator_ids][:cap]
+        for tier in tiers:
+            remaining = cap - len(pool)
+            if remaining <= 0:
+                break
+            pool.extend(rng.sample(tier, min(remaining, len(tier))))
 
         # Shuffle the presentation order so the nominator is not always listed first.
         rng.shuffle(pool)
@@ -965,6 +981,45 @@ class GroupAlbumService:
             ],
             has_chaos_option=settings.chaos_mode if settings else False,
         )
+
+    def _filler_candidate_ids(
+        self, group: Group | None, group_album: GroupAlbum
+    ) -> tuple[set[int], set[int]]:
+        """Return ``(outstanding, ever)``: users who could plausibly have nominated ``group_album``.
+
+        ``ever`` holds everyone who has nominated in the group at any time.
+        ``outstanding`` is the subset whose nomination was outstanding when the album
+        was drawn: made before the draw and not already selected by then (still pending,
+        or drawn in the same or a later draw). Measuring at the draw rather than now
+        keeps an album's guess pool stable, so past albums still open for guessing do
+        not reshuffle. Rows for the drawn album itself are ignored; its nominators are
+        handled apart.
+
+        The global group holds no nominations of its own: its draws sample every
+        non-global group's nominations, so those are what count, and any made before
+        the draw is outstanding.
+        """
+        drawn_at = group_album.selected_date or datetime.now(tz=timezone.utc)
+
+        is_global = group is not None and group.is_global
+        outstanding = GroupAlbum.added_at <= drawn_at
+        if not is_global:
+            outstanding &= GroupAlbum.selected_date.is_(None) | (
+                GroupAlbum.selected_date >= drawn_at
+            )
+
+        q = self.db.query(GroupAlbum.added_by, func.bool_or(outstanding)).filter(
+            GroupAlbum.added_by.isnot(None),
+            GroupAlbum.album_id != group_album.album_id,
+        )
+        if is_global:
+            q = q.join(Group, GroupAlbum.group_id == Group.id).filter(
+                Group.is_global == False  # noqa: E712
+            )
+        else:
+            q = q.filter(GroupAlbum.group_id == group_album.group_id)
+        rows = q.group_by(GroupAlbum.added_by).all()
+        return {uid for uid, out in rows if out}, {uid for uid, _ in rows}
 
     # ==================== NOMINATION POOL ====================
 
