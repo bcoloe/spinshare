@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import {
   Button,
   Group,
@@ -22,6 +22,7 @@ import { useAuth } from '../../hooks/useAuth'
 import { ApiError } from '../../services/apiClient'
 import { albumSearchService } from '../../services/albumSearchService'
 import type { AlbumResponse } from '../../types/album'
+import { albumIdentityKeys, matchesAnyKey, nominatedKeysForGroup } from '../../utils/nominatedAlbums'
 
 interface Props {
   groupId?: number  // when omitted, a group picker is shown at the top
@@ -38,8 +39,9 @@ export default function AlbumSearchModal({ groupId, opened, onClose }: Props) {
   const [artistFilter, setArtistFilter] = useState('')
   const [albumFilter, setAlbumFilter] = useState('')
   const [poolFilter, setPoolFilter] = useState('')
-  const [nominated, setNominated] = useState<Set<string | null>>(new Set())
-  const [nominatedFromPool, setNominatedFromPool] = useState<Set<number>>(new Set())
+  // Nominations made while the modal is open, as `${groupId}|${identityKey}`.
+  // Bridges the gap until the refetched nominations list includes them.
+  const [justNominated, setJustNominated] = useState<Set<string>>(new Set())
 
   // URL tab state
   const [urlInput, setUrlInput] = useState('')
@@ -47,7 +49,6 @@ export default function AlbumSearchModal({ groupId, opened, onClose }: Props) {
   const [manualAlbum, setManualAlbum] = useState('')
   const [showManualFields, setShowManualFields] = useState(false)
   const [resolvedAlbum, setResolvedAlbum] = useState<AlbumResponse | null>(null)
-  const [nominatedByUrl, setNominatedByUrl] = useState<Set<number>>(new Set())
 
   const [debouncedQuery] = useDebouncedValue(query, 300)
   const [debouncedArtist] = useDebouncedValue(artistFilter, 300)
@@ -124,11 +125,32 @@ export default function AlbumSearchModal({ groupId, opened, onClose }: Props) {
   const albumKey = (r: (typeof allResults)[number]) =>
     r.spotify_album_id ?? r.apple_music_album_id ?? r.youtube_music_id ?? String(r.album_id)
 
+  // Albums the user already nominated to the chosen group, so the button can say
+  // so up front instead of failing with a 409 after the click.
+  const myNominatedKeys = useMemo(
+    () => nominatedKeysForGroup(poolItems, effectiveGroupId),
+    [poolItems, effectiveGroupId],
+  )
+
+  const isAlreadyNominated = (album: Parameters<typeof albumIdentityKeys>[0]) =>
+    effectiveGroupId !== undefined &&
+    (matchesAnyKey(myNominatedKeys, album) ||
+      albumIdentityKeys(album).some((key) => justNominated.has(`${effectiveGroupId}|${key}`)))
+
+  const markNominated = (album: Parameters<typeof albumIdentityKeys>[0]) => {
+    if (effectiveGroupId === undefined) return
+    setJustNominated((prev) => {
+      const next = new Set(prev)
+      for (const key of albumIdentityKeys(album)) next.add(`${effectiveGroupId}|${key}`)
+      return next
+    })
+  }
+
   const handleNominate = async (result: (typeof allResults)[number]) => {
     if (!result || !effectiveGroupId) return
     try {
       await nominate.mutateAsync(result)
-      setNominated((prev) => new Set(prev).add(albumKey(result)))
+      markNominated(result)
       notifications.show({ color: 'green', message: `"${result.title}" nominated` })
     } catch (err) {
       const message = err instanceof ApiError ? err.message : 'Could not nominate album'
@@ -136,12 +158,12 @@ export default function AlbumSearchModal({ groupId, opened, onClose }: Props) {
     }
   }
 
-  const handleNominateFromPool = async (albumId: number, title: string) => {
+  const handleNominateFromPool = async (album: AlbumResponse) => {
     if (!effectiveGroupId) return
     try {
-      await nominateFromPool.mutateAsync(albumId)
-      setNominatedFromPool((prev) => new Set(prev).add(albumId))
-      notifications.show({ color: 'green', message: `"${title}" nominated` })
+      await nominateFromPool.mutateAsync(album.id)
+      markNominated(album)
+      notifications.show({ color: 'green', message: `"${album.title}" nominated` })
     } catch (err) {
       const message = err instanceof ApiError ? err.message : 'Could not nominate album'
       notifications.show({ color: 'red', message })
@@ -186,7 +208,7 @@ export default function AlbumSearchModal({ groupId, opened, onClose }: Props) {
     if (!resolvedAlbum || !effectiveGroupId) return
     try {
       await nominateFromPool.mutateAsync(resolvedAlbum.id)
-      setNominatedByUrl((prev) => new Set(prev).add(resolvedAlbum.id))
+      markNominated(resolvedAlbum)
       notifications.show({ color: 'green', message: `"${resolvedAlbum.title}" nominated` })
     } catch (err) {
       const message = err instanceof ApiError ? err.message : 'Could not nominate album'
@@ -195,7 +217,7 @@ export default function AlbumSearchModal({ groupId, opened, onClose }: Props) {
   }
 
   const urlResolved = !!resolvedAlbum
-  const urlNominated = resolvedAlbum ? nominatedByUrl.has(resolvedAlbum.id) : false
+  const urlNominated = resolvedAlbum ? isAlreadyNominated(resolvedAlbum) : false
   const urlError =
     resolveUrlMutation.isError && !showManualFields
       ? resolveUrlMutation.error instanceof ApiError
@@ -211,14 +233,12 @@ export default function AlbumSearchModal({ groupId, opened, onClose }: Props) {
     setArtistFilter('')
     setAlbumFilter('')
     setPoolFilter('')
-    setNominated(new Set())
-    setNominatedFromPool(new Set())
+    setJustNominated(new Set())
     setUrlInput('')
     setManualArtist('')
     setManualAlbum('')
     setShowManualFields(false)
     setResolvedAlbum(null)
-    setNominatedByUrl(new Set())
     onClose()
   }
 
@@ -269,7 +289,7 @@ export default function AlbumSearchModal({ groupId, opened, onClose }: Props) {
                 <Stack gap="md">
                   {allResults.map((r) => {
                     const key = albumKey(r)
-                    const isNominated = nominated.has(key)
+                    const isNominated = isAlreadyNominated(r)
                     return (
                       <Group key={key} justify="space-between" wrap="nowrap">
                         <Group gap="sm" wrap="nowrap" style={{ minWidth: 0 }}>
@@ -425,7 +445,7 @@ export default function AlbumSearchModal({ groupId, opened, onClose }: Props) {
                 </Text>
               ) : (
                 poolFiltered.map((item) => {
-                  const alreadyDone = nominatedFromPool.has(item.album.id)
+                  const alreadyDone = isAlreadyNominated(item.album)
                   return (
                     <Group key={item.album.id} justify="space-between" wrap="nowrap">
                       <Group gap="sm" wrap="nowrap" style={{ minWidth: 0 }}>
@@ -447,7 +467,7 @@ export default function AlbumSearchModal({ groupId, opened, onClose }: Props) {
                         color={alreadyDone ? 'green' : 'violet'}
                         disabled={alreadyDone || !effectiveGroupId}
                         loading={nominateFromPool.isPending}
-                        onClick={() => handleNominateFromPool(item.album.id, item.album.title)}
+                        onClick={() => handleNominateFromPool(item.album)}
                         style={{ flexShrink: 0 }}
                       >
                         {alreadyDone ? 'Nominated' : 'Nominate'}
