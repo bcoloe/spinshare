@@ -1,3 +1,5 @@
+import type { AlbumSearchResult } from './albumSearchService'
+
 // Client-side Spotify Web API calls using a user access token.
 // Token is passed in rather than stored at module level so callers
 // always supply a fresh one (obtained via getSpotifyToken()).
@@ -144,4 +146,47 @@ export async function saveAlbum(token: string, albumId: string): Promise<void> {
 export async function unsaveAlbum(token: string, albumId: string): Promise<void> {
   const uri = encodeURIComponent(`spotify:album:${albumId}`)
   await spotifyFetch(token, `/me/library?uris=${uri}`, { method: 'DELETE' })
+}
+
+export interface LibraryAlbumPage {
+  items: AlbumSearchResult[]
+  nextOffset: number | null
+  total: number
+}
+
+const SAVED_ALBUMS_PAGE_SIZE = 50 // Spotify's maximum for /me/albums
+
+interface SpotifySavedAlbum {
+  album: {
+    id: string
+    name: string
+    release_date?: string
+    images?: Array<{ url: string }>
+    artists?: Array<{ name: string }>
+  }
+}
+
+// One page of the user's saved albums, newest first, shaped like an album
+// search result so it can go through the normal nominate flow.
+export async function fetchSavedAlbums(token: string, offset = 0): Promise<LibraryAlbumPage> {
+  const resp = await spotifyFetch(token, `/me/albums?limit=${SAVED_ALBUMS_PAGE_SIZE}&offset=${offset}`)
+  const data: { items: SpotifySavedAlbum[]; total: number; next: string | null } = await resp.json()
+  return {
+    items: data.items
+      .filter((entry) => entry?.album?.id)
+      .map(({ album }) => ({
+        album_id: null,
+        spotify_album_id: album.id,
+        apple_music_album_id: null,
+        youtube_music_id: null,
+        artist_url: null,
+        title: album.name,
+        artist: (album.artists ?? []).map((a) => a.name).join(', '),
+        release_date: album.release_date ?? null,
+        cover_url: album.images?.[0]?.url ?? null,
+        genres: [],
+      })),
+    nextOffset: data.next ? offset + SAVED_ALBUMS_PAGE_SIZE : null,
+    total: data.total,
+  }
 }

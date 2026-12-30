@@ -32,6 +32,8 @@ vi.mock('../../hooks/useAlbums', () => ({
   useNominateFromPool: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }))
 
+vi.mock('./LibraryNominationPanel', () => ({ default: () => null }))
+
 function storedAlbum(overrides: Partial<AlbumResponse>): AlbumResponse {
   return {
     id: 1,
