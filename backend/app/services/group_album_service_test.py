@@ -1,4 +1,4 @@
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 import pytest
@@ -13,6 +13,18 @@ def _mark_selected(db_session, group_album: GroupAlbum):
     group_album.selected_date = datetime.now(tz=timezone.utc)
     db_session.commit()
     db_session.refresh(group_album)
+
+
+def _nominate(db_session, group_id: int, user, **fields) -> GroupAlbum:
+    """Give ``user`` a nomination of a fresh album in the group (pending unless overridden)."""
+    n = db_session.query(Album).count()
+    album = Album(spotify_album_id=f"nominated-{n}", title=f"Nominated {n}", artist="Artist")
+    db_session.add(album)
+    db_session.flush()
+    ga = GroupAlbum(group_id=group_id, album_id=album.id, added_by=user.id, **fields)
+    db_session.add(ga)
+    db_session.commit()
+    return ga
 
 
 # ==================== DAILY SELECTION ====================
@@ -805,9 +817,11 @@ class TestGetGuessOptions:
         sample_user,
         sample_group_service,
         user_factory,
+        db_session,
     ):
         other = user_factory(email="other@test.com", username="other_user")
         sample_group_service.add_user(sample_group.id, other.id)
+        _nominate(db_session, sample_group.id, other)
 
         result = group_album_service.get_guess_options(
             sample_group.id, sample_group_album.id, other
@@ -834,6 +848,7 @@ class TestGetGuessOptions:
         ]
         for u in extras:
             sample_group_service.add_user(sample_group.id, u.id)
+            _nominate(db_session, sample_group.id, u)
 
         # Force cap to 2 on the group settings
         settings = db_session.query(GroupSettings).filter_by(group_id=sample_group.id).first()
@@ -863,6 +878,8 @@ class TestGetGuessOptions:
         third = user_factory(email="third@test.com", username="third_user")
         sample_group_service.add_user(sample_group.id, other.id)
         sample_group_service.add_user(sample_group.id, third.id)
+        _nominate(db_session, sample_group.id, other)
+        _nominate(db_session, sample_group.id, third)
 
         settings = db_session.query(GroupSettings).filter_by(group_id=sample_group.id).first()
         settings.guess_user_cap = 2
@@ -879,6 +896,7 @@ class TestGetGuessOptions:
         sample_group_album,
         sample_group_service,
         user_factory,
+        db_session,
     ):
         """Every member sees the options in the same order for a given album."""
         others = [
@@ -886,6 +904,7 @@ class TestGetGuessOptions:
         ]
         for u in others:
             sample_group_service.add_user(sample_group.id, u.id)
+            _nominate(db_session, sample_group.id, u)
 
         result_a = group_album_service.get_guess_options(
             sample_group.id, sample_group_album.id, others[0]
@@ -916,6 +935,7 @@ class TestGetGuessOptions:
         ]
         for u in others:
             sample_group_service.add_user(sample_group.id, u.id)
+            _nominate(db_session, sample_group.id, u)
 
         # Build several group albums all nominated by sample_user; each has a distinct
         # album_id, so each seeds a different presentation order.
@@ -932,7 +952,7 @@ class TestGetGuessOptions:
                 group_id=sample_group.id,
                 album_id=album.id,
                 added_by=sample_user.id,
-                selected_date=date.today(),
+                selected_date=datetime.now(tz=timezone.utc),
             )
             db_session.add(ga)
             db_session.flush()
@@ -967,6 +987,8 @@ class TestGetGuessOptions:
         early = [user_factory(email=f"early{i}@test.com", username=f"early{i}") for i in range(5)]
         for u in early:
             sample_group_service.add_user(sample_group.id, u.id)
+        for u in [sample_user, *early]:
+            _nominate(db_session, sample_group.id, u)
         late_nominator = user_factory(email="late@test.com", username="late_nominator")
         sample_group_service.add_user(sample_group.id, late_nominator.id)
 
@@ -984,7 +1006,7 @@ class TestGetGuessOptions:
                 group_id=sample_group.id,
                 album_id=album.id,
                 added_by=late_nominator.id,
-                selected_date=date.today(),
+                selected_date=datetime.now(tz=timezone.utc),
             )
             db_session.add(ga)
             db_session.flush()
@@ -997,6 +1019,167 @@ class TestGetGuessOptions:
             seen_fillers |= set(option_ids) - {late_nominator.id}
 
         assert seen_fillers == non_nominator_ids
+
+    def test_members_without_outstanding_nominations_excluded(
+        self,
+        group_album_service,
+        sample_group,
+        sample_group_album,
+        sample_user,
+        sample_group_service,
+        user_factory,
+        db_session,
+    ):
+        """Regression for #209: fillers must be members who could have nominated the album.
+
+        Members who never nominated were offered as options, so the one real nominator
+        among them was obvious. They are left out even when that leaves the pool short
+        of the cap.
+        """
+        active = user_factory(email="active@test.com", username="active")
+        idle = [user_factory(email=f"idle{i}@test.com", username=f"idle{i}") for i in range(3)]
+        for u in [active, *idle]:
+            sample_group_service.add_user(sample_group.id, u.id)
+        _nominate(db_session, sample_group.id, active)
+
+        result = group_album_service.get_guess_options(
+            sample_group.id, sample_group_album.id, active
+        )
+        assert {o.user_id for o in result.options} == {sample_user.id, active.id}
+
+    def _draw_time_setup(
+        self, db_session, sample_group, sample_group_album, sample_group_service, user_factory
+    ):
+        """Draw ``sample_group_album`` five days ago and give members nominations around it.
+
+        Returns the members by name. ``pending``, ``same_draw`` and ``later_draw`` had a
+        nomination outstanding at the draw; ``earlier_draw`` (already drawn) and
+        ``after_draw`` (made later) nominated at another time; ``idle`` never did.
+        """
+        drawn_at = datetime.now(tz=timezone.utc) - timedelta(days=5)
+        sample_group_album.selected_date = drawn_at
+        db_session.commit()
+
+        names = ["pending", "same_draw", "later_draw", "earlier_draw", "after_draw", "idle"]
+        users = {n: user_factory(email=f"{n}@test.com", username=n) for n in names}
+        for u in users.values():
+            sample_group_service.add_user(sample_group.id, u.id)
+
+        before = drawn_at - timedelta(days=1)
+        group_id = sample_group.id
+        _nominate(db_session, group_id, users["pending"], added_at=before)
+        _nominate(db_session, group_id, users["same_draw"], added_at=before, selected_date=drawn_at)
+        _nominate(
+            db_session,
+            group_id,
+            users["later_draw"],
+            added_at=before,
+            selected_date=drawn_at + timedelta(days=1),
+        )
+        _nominate(
+            db_session,
+            group_id,
+            users["earlier_draw"],
+            added_at=before - timedelta(days=1),
+            selected_date=before,
+        )
+        _nominate(db_session, group_id, users["after_draw"], added_at=drawn_at + timedelta(days=1))
+        return users
+
+    def _set_cap(self, db_session, group_id: int, cap: int):
+        settings = db_session.query(GroupSettings).filter_by(group_id=group_id).first()
+        settings.guess_user_cap = cap
+        db_session.commit()
+
+    def test_outstanding_nominators_take_priority(
+        self,
+        group_album_service,
+        sample_group,
+        sample_group_album,
+        sample_user,
+        sample_group_service,
+        user_factory,
+        db_session,
+    ):
+        """Members whose nomination was outstanding at the draw fill slots first.
+
+        Drawn before it, or made after it, does not make a nomination outstanding;
+        still pending, or drawn in the same or a later draw, does. Fixing this at the
+        draw keeps the pool stable however the nomination pool changes afterwards.
+        """
+        users = self._draw_time_setup(
+            db_session, sample_group, sample_group_album, sample_group_service, user_factory
+        )
+        self._set_cap(db_session, sample_group.id, 4)
+
+        result = group_album_service.get_guess_options(
+            sample_group.id, sample_group_album.id, users["pending"]
+        )
+        assert {o.user_id for o in result.options} == {
+            sample_user.id,
+            users["pending"].id,
+            users["same_draw"].id,
+            users["later_draw"].id,
+        }
+
+    def test_past_nominators_fill_remaining_slots(
+        self,
+        group_album_service,
+        sample_group,
+        sample_group_album,
+        sample_user,
+        sample_group_service,
+        user_factory,
+        db_session,
+    ):
+        """Anyone who has nominated in the group fills slots left over; never-nominators do not."""
+        users = self._draw_time_setup(
+            db_session, sample_group, sample_group_album, sample_group_service, user_factory
+        )
+        self._set_cap(db_session, sample_group.id, 10)
+
+        result = group_album_service.get_guess_options(
+            sample_group.id, sample_group_album.id, users["pending"]
+        )
+        assert {o.user_id for o in result.options} == {sample_user.id} | {
+            u.id for name, u in users.items() if name != "idle"
+        }
+
+    def test_global_group_fillers_from_other_group_nominations(
+        self,
+        group_album_service,
+        global_group,
+        sample_group,
+        sample_album,
+        sample_user,
+        user_factory,
+        db_session,
+    ):
+        """The global group draws from every other group's nominations, so those count."""
+        from app.models.group import group_members
+
+        settings = db_session.query(GroupSettings).filter_by(group_id=global_group.id).first()
+        settings.allow_guessing = True
+        active = user_factory(email="gactive@test.com", username="gactive")
+        idle = user_factory(email="gidle@test.com", username="gidle")
+        for u in [sample_user, active, idle]:
+            db_session.execute(
+                group_members.insert().values(group_id=global_group.id, user_id=u.id)
+            )
+        db_session.commit()
+        _nominate(db_session, sample_group.id, active)
+
+        ga = GroupAlbum(
+            group_id=global_group.id,
+            album_id=sample_album.id,
+            added_by=sample_user.id,
+            selected_date=datetime.now(tz=timezone.utc),
+        )
+        db_session.add(ga)
+        db_session.commit()
+
+        result = group_album_service.get_guess_options(global_group.id, ga.id, active)
+        assert {o.user_id for o in result.options} == {sample_user.id, active.id}
 
     def test_non_member_forbidden(
         self,
