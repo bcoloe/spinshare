@@ -1,8 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from 'react'
 import {
   Button,
-  Group,
-  Image,
   Loader,
   Modal,
   Select,
@@ -22,6 +20,8 @@ import { useAuth } from '../../hooks/useAuth'
 import { ApiError } from '../../services/apiClient'
 import { albumSearchService } from '../../services/albumSearchService'
 import type { AlbumResponse } from '../../types/album'
+import LibraryNominationPanel from './LibraryNominationPanel'
+import NominateRow from './NominateRow'
 import { albumIdentityKeys, matchesAnyKey, nominatedKeysForGroup } from '../../utils/nominatedAlbums'
 
 interface Props {
@@ -35,6 +35,7 @@ export default function AlbumSearchModal({ groupId, opened, onClose }: Props) {
   const { data: groups = [] } = useMyGroups(user?.username ?? '')
 
   const [pickedGroupId, setPickedGroupId] = useState<string | null>(null)
+  const [tab, setTab] = useState<string | null>('spotify')
   const [query, setQuery] = useState('')
   const [artistFilter, setArtistFilter] = useState('')
   const [albumFilter, setAlbumFilter] = useState('')
@@ -229,6 +230,7 @@ export default function AlbumSearchModal({ groupId, opened, onClose }: Props) {
 
   const handleClose = () => {
     setPickedGroupId(null)
+    setTab('spotify')
     setQuery('')
     setArtistFilter('')
     setAlbumFilter('')
@@ -255,10 +257,11 @@ export default function AlbumSearchModal({ groupId, opened, onClose }: Props) {
           />
         )}
 
-        <Tabs defaultValue="spotify">
+        <Tabs value={tab} onChange={setTab}>
           <Tabs.List mb="md">
             <Tabs.Tab value="spotify">Search</Tabs.Tab>
             <Tabs.Tab value="url">Paste URL</Tabs.Tab>
+            <Tabs.Tab value="library">My library</Tabs.Tab>
             <Tabs.Tab value="pool">My nominations</Tabs.Tab>
           </Tabs.List>
 
@@ -288,35 +291,17 @@ export default function AlbumSearchModal({ groupId, opened, onClose }: Props) {
               <div ref={scrollContainerRef} style={{ maxHeight: 340, overflowY: 'auto' }}>
                 <Stack gap="md">
                   {allResults.map((r) => {
-                    const key = albumKey(r)
-                    const isNominated = isAlreadyNominated(r)
                     return (
-                      <Group key={key} justify="space-between" wrap="nowrap">
-                        <Group gap="sm" wrap="nowrap" style={{ minWidth: 0 }}>
-                          <Image
-                            src={r.cover_url ?? undefined}
-                            w={44}
-                            h={44}
-                            radius="sm"
-                            fallbackSrc="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='44'%3E%3Crect width='44' height='44' fill='%23373A40'/%3E%3C/svg%3E"
-                          />
-                          <div style={{ minWidth: 0 }}>
-                            <Text size="sm" fw={500} lineClamp={1}>{r.title}</Text>
-                            <Text size="xs" c="dimmed" lineClamp={1}>{r.artist}</Text>
-                          </div>
-                        </Group>
-                        <Button
-                          size="xs"
-                          variant={isNominated ? 'filled' : 'light'}
-                          color={isNominated ? 'green' : 'violet'}
-                          disabled={isNominated || !effectiveGroupId}
-                          loading={nominate.isPending}
-                          onClick={() => handleNominate(r)}
-                          style={{ flexShrink: 0 }}
-                        >
-                          {isNominated ? 'Nominated' : 'Nominate'}
-                        </Button>
-                      </Group>
+                      <NominateRow
+                        key={albumKey(r)}
+                        title={r.title}
+                        artist={r.artist}
+                        coverUrl={r.cover_url}
+                        nominated={isAlreadyNominated(r)}
+                        disabled={!effectiveGroupId}
+                        loading={nominate.isPending}
+                        onNominate={() => handleNominate(r)}
+                      />
                     )
                   })}
                   {hasNextPage && <div ref={sentinelRef} style={{ height: 1 }} />}
@@ -388,32 +373,15 @@ export default function AlbumSearchModal({ groupId, opened, onClose }: Props) {
               )}
 
               {urlResolved && resolvedAlbum && (
-                <Group justify="space-between" wrap="nowrap">
-                  <Group gap="sm" wrap="nowrap" style={{ minWidth: 0 }}>
-                    <Image
-                      src={resolvedAlbum.cover_url ?? undefined}
-                      w={44}
-                      h={44}
-                      radius="sm"
-                      fallbackSrc="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='44'%3E%3Crect width='44' height='44' fill='%23373A40'/%3E%3C/svg%3E"
-                    />
-                    <div style={{ minWidth: 0 }}>
-                      <Text size="sm" fw={500} lineClamp={1}>{resolvedAlbum.title}</Text>
-                      <Text size="xs" c="dimmed" lineClamp={1}>{resolvedAlbum.artist}</Text>
-                    </div>
-                  </Group>
-                  <Button
-                    size="xs"
-                    variant={urlNominated ? 'filled' : 'light'}
-                    color={urlNominated ? 'green' : 'violet'}
-                    disabled={urlNominated || !effectiveGroupId}
-                    loading={nominateFromPool.isPending}
-                    onClick={handleNominateResolved}
-                    style={{ flexShrink: 0 }}
-                  >
-                    {urlNominated ? 'Nominated' : 'Nominate'}
-                  </Button>
-                </Group>
+                <NominateRow
+                  title={resolvedAlbum.title}
+                  artist={resolvedAlbum.artist}
+                  coverUrl={resolvedAlbum.cover_url}
+                  nominated={urlNominated}
+                  disabled={!effectiveGroupId}
+                  loading={nominateFromPool.isPending}
+                  onNominate={handleNominateResolved}
+                />
               )}
 
               {!urlInput && (
@@ -422,6 +390,16 @@ export default function AlbumSearchModal({ groupId, opened, onClose }: Props) {
                 </Text>
               )}
             </Stack>
+          </Tabs.Panel>
+
+          <Tabs.Panel value="library">
+            <LibraryNominationPanel
+              active={opened && tab === 'library'}
+              canNominate={!!effectiveGroupId}
+              nominatePending={nominate.isPending}
+              isAlreadyNominated={isAlreadyNominated}
+              onNominate={handleNominate}
+            />
           </Tabs.Panel>
 
           <Tabs.Panel value="pool">
@@ -444,37 +422,18 @@ export default function AlbumSearchModal({ groupId, opened, onClose }: Props) {
                     : 'No nominations match your filter.'}
                 </Text>
               ) : (
-                poolFiltered.map((item) => {
-                  const alreadyDone = isAlreadyNominated(item.album)
-                  return (
-                    <Group key={item.album.id} justify="space-between" wrap="nowrap">
-                      <Group gap="sm" wrap="nowrap" style={{ minWidth: 0 }}>
-                        <Image
-                          src={item.album.cover_url ?? undefined}
-                          w={44}
-                          h={44}
-                          radius="sm"
-                          fallbackSrc="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2020/svg' width='44' height='44'%3E%3Crect width='44' height='44' fill='%23373A40'/%3E%3C/svg%3E"
-                        />
-                        <div style={{ minWidth: 0 }}>
-                          <Text size="sm" fw={500} lineClamp={1}>{item.album.title}</Text>
-                          <Text size="xs" c="dimmed" lineClamp={1}>{item.album.artist}</Text>
-                        </div>
-                      </Group>
-                      <Button
-                        size="xs"
-                        variant={alreadyDone ? 'filled' : 'light'}
-                        color={alreadyDone ? 'green' : 'violet'}
-                        disabled={alreadyDone || !effectiveGroupId}
-                        loading={nominateFromPool.isPending}
-                        onClick={() => handleNominateFromPool(item.album)}
-                        style={{ flexShrink: 0 }}
-                      >
-                        {alreadyDone ? 'Nominated' : 'Nominate'}
-                      </Button>
-                    </Group>
-                  )
-                })
+                poolFiltered.map((item) => (
+                  <NominateRow
+                    key={item.album.id}
+                    title={item.album.title}
+                    artist={item.album.artist}
+                    coverUrl={item.album.cover_url}
+                    nominated={isAlreadyNominated(item.album)}
+                    disabled={!effectiveGroupId}
+                    loading={nominateFromPool.isPending}
+                    onNominate={() => handleNominateFromPool(item.album)}
+                  />
+                ))
               )}
             </Stack>
           </Tabs.Panel>
