@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
-import { Anchor, Loader, SegmentedControl, Skeleton, Stack, Text, TextInput } from '@mantine/core'
+import { Anchor, Loader, SegmentedControl, Skeleton, Stack, Switch, Text, TextInput } from '@mantine/core'
 import { Link } from 'react-router-dom'
 import { usePlayer, type ActiveService } from '../../context/PlayerContext'
 import { useLibraryAlbums } from '../../hooks/useLibraryAlbums'
 import type { AlbumSearchResult } from '../../services/albumSearchService'
+import { filterLibrary } from '../../utils/libraryView'
 import NominateRow from './NominateRow'
 
-// While a filter is typed, keep paging until the whole library is loaded so the
-// filter covers it, up to this many albums.
+// Services can't search a library, so while a filter is typed keep paging
+// until the whole library is loaded, up to this many albums.
 const FILTER_LOAD_CAP = 2000
 
 const SERVICE_LABELS: Record<ActiveService, string> = {
@@ -46,6 +47,7 @@ export default function LibraryNominationPanel({
       : connected[0]
 
   const [filter, setFilter] = useState('')
+  const [hideNominated, setHideNominated] = useState(false)
 
   const {
     data,
@@ -57,10 +59,12 @@ export default function LibraryNominationPanel({
   } = useLibraryAlbums(service ?? 'spotify', active && service !== undefined)
 
   const albums = data?.pages.flatMap((p) => p.items) ?? []
-  const q = filter.trim().toLowerCase()
-  const visible = q
-    ? albums.filter((a) => a.title.toLowerCase().includes(q) || a.artist.toLowerCase().includes(q))
-    : albums
+  const q = filter.trim()
+  const visible = filterLibrary(albums, {
+    query: q,
+    hideNominated: hideNominated && canNominate,
+    isNominated: isAlreadyNominated,
+  })
 
   useEffect(() => {
     if (q && hasNextPage && !isFetchingNextPage && albums.length < FILTER_LOAD_CAP) fetchNextPage()
@@ -109,6 +113,14 @@ export default function LibraryNominationPanel({
         onChange={(e) => setFilter(e.currentTarget.value)}
         rightSection={q && isFetchingNextPage ? <Loader size="xs" /> : null}
       />
+      {canNominate && (
+        <Switch
+          size="xs"
+          label="Hide albums already nominated to this group"
+          checked={hideNominated}
+          onChange={(e) => setHideNominated(e.currentTarget.checked)}
+        />
+      )}
       {isLoading ? (
         <Stack gap="xs">
           {Array.from({ length: 3 }).map((_, i) => <Skeleton key={i} h={52} radius="sm" />)}
@@ -122,7 +134,9 @@ export default function LibraryNominationPanel({
         <Text size="sm" c="dimmed">
           {albums.length === 0
             ? `No saved albums in your ${SERVICE_LABELS[service]} library.`
-            : 'No albums in your library match your filter.'}
+            : q
+            ? 'No albums in your library match your filter.'
+            : 'Every album in your library is already nominated to this group.'}
         </Text>
       ) : (
         <div ref={scrollContainerRef} style={{ maxHeight: 340, overflowY: 'auto' }}>

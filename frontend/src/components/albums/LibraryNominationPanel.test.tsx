@@ -111,6 +111,21 @@ describe('LibraryNominationPanel', () => {
     expect(screen.getByText('Kind of Blue')).toBeInTheDocument()
   })
 
+  it('hides already-nominated albums when the switch is on', () => {
+    renderPanel({ isAlreadyNominated: (a) => a.spotify_album_id === 'sp1' })
+    expect(screen.getByText('Blue Train')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByLabelText('Hide albums already nominated to this group'))
+
+    expect(screen.queryByText('Blue Train')).not.toBeInTheDocument()
+    expect(screen.getByText('Kind of Blue')).toBeInTheDocument()
+  })
+
+  it('omits the hide-nominated switch when no group is chosen', () => {
+    renderPanel({ canNominate: false })
+    expect(screen.queryByLabelText('Hide albums already nominated to this group')).not.toBeInTheDocument()
+  })
+
   it('shows the error when the library fails to load', () => {
     mockUseLibraryAlbums.mockReturnValue({ ...libraryResult([]), data: undefined, error: new Error('boom') })
     renderPanel()
